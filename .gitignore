@@ -1,0 +1,11 @@
+node_modules
+.next
+dist
+.env
+.env.local
+coverage
+*.log
+.DS_Store
+
+# Graphify knowledge-graph output (local only)
+graphify-out/
