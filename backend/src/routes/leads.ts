@@ -944,10 +944,16 @@ async function allowedProjectIdsForCreate(req: any): Promise<string[] | "ALL"> {
   return (req.user.assignedProjects || []).map(String);
 }
 
+type ImportedMetaData = {
+  metaLeadId?: string;
+  formName?: string;
+  meta?: Record<string, unknown>;
+};
+
 async function createLeadFromInput(
   req: any,
   input: z.infer<typeof leadInputSchema>,
-  opts: { skipDuplicates?: boolean } = {},
+  opts: { skipDuplicates?: boolean; imported?: ImportedMetaData } = {},
 ) {
   const allowed = await allowedProjectIdsForCreate(req);
   let projectId: string | undefined = input.businessProject || undefined;
@@ -982,6 +988,9 @@ async function createLeadFromInput(
     email: input.email || undefined,
     source: input.source,
     campaign: input.campaign || undefined,
+    formName: opts.imported?.formName || undefined,
+    metaLeadId: opts.imported?.metaLeadId || undefined,
+    meta: opts.imported?.meta,
     businessProject: project?._id,
     business: project?.business,
     assignedTo: assignee,
@@ -999,7 +1008,7 @@ async function createLeadFromInput(
     lead: lead.id,
     actor: req.user.id,
     type: "LEAD_CREATED",
-    title: "Lead added manually",
+    title: input.source === "IMPORT" ? "Lead imported" : "Lead added manually",
     description: `${input.source.replace(/_/g, " ").toLowerCase()} lead${project ? ` · ${project.name}` : ""}${duplicate ? " · possible duplicate" : ""}`,
   });
   if (input.notes) {
@@ -1027,9 +1036,16 @@ r.post("/", auth, roles("ADMIN", "MANAGER"), validateBody(leadInputSchema), asyn
   }
 });
 
+const importFieldSchema = z.object({
+  name: z.string().trim().min(1).max(200),
+  values: z.array(z.string().trim().max(500)).max(10),
+});
+
 const importSchema = z.object({
   businessProject: z.union([objectId, z.literal("")]).optional().default(""),
   skipDuplicates: z.boolean().default(true),
+  /** Index of the first row of this chunk in the file, so errors point at the right CSV line. */
+  rowOffset: z.number().int().min(0).optional().default(0),
   rows: z
     .array(
       z.object({
@@ -1038,49 +1054,147 @@ const importSchema = z.object({
         email: z.string().trim().max(160).optional().default(""),
         campaign: z.string().trim().max(120).optional().default(""),
         notes: z.string().trim().max(2000).optional().default(""),
+        // Optional Meta Lead Ads export columns (id, form_id, form_name, ad_id, ...).
+        metaLeadId: z.string().trim().max(64).optional().default(""),
+        createdTime: z.string().trim().max(40).optional().default(""),
+        formId: z.string().trim().max(64).optional().default(""),
+        formName: z.string().trim().max(160).optional().default(""),
+        adId: z.string().trim().max(64).optional().default(""),
+        adName: z.string().trim().max(200).optional().default(""),
+        adSetId: z.string().trim().max(64).optional().default(""),
+        adSetName: z.string().trim().max(200).optional().default(""),
+        campaignId: z.string().trim().max(64).optional().default(""),
+        pageId: z.string().trim().max(64).optional().default(""),
+        pageName: z.string().trim().max(160).optional().default(""),
+        platform: z.string().trim().max(20).optional().default(""),
+        isOrganic: z.string().trim().max(10).optional().default(""),
+        fieldData: z.array(importFieldSchema).max(40).optional().default([]),
       }),
     )
     .min(1)
     .max(1000),
 });
 
+type ImportRow = z.infer<typeof importSchema>["rows"][number];
+
+/** Strip Meta export prefixes such as "l:123", "f:456", "p:+91...". */
+function stripMetaPrefix(value: string): string {
+  return String(value || "").replace(/^(?:l|ag|as|c|f|p|pg):/i, "").trim();
+}
+
+function parseImportDate(value: string): Date | undefined {
+  if (!value) return undefined;
+  const d = new Date(value);
+  return Number.isNaN(d.getTime()) ? undefined : d;
+}
+
+/** Build the same `meta` shape the Meta webhook stores, so lead details and remapping work identically. */
+function buildImportedMeta(row: ImportRow): ImportedMetaData | undefined {
+  const hasMeta = row.metaLeadId || row.formId || row.formName || row.adId || row.campaignId || row.fieldData.length;
+  if (!hasMeta) return undefined;
+  const fieldData = [
+    ...row.fieldData.filter((f) => f.values.some(Boolean)),
+    ...(row.platform ? [{ name: "platform", values: [row.platform] }] : []),
+    ...(row.adName ? [{ name: "ad_name", values: [row.adName] }] : []),
+    ...(row.adSetName ? [{ name: "adset_name", values: [row.adSetName] }] : []),
+  ];
+  return {
+    metaLeadId: stripMetaPrefix(row.metaLeadId) || undefined,
+    formName: row.formName || undefined,
+    meta: {
+      fieldData,
+      formData: null,
+      rawPayload: { importedFromCsv: true, platform: row.platform || undefined, isOrganic: row.isOrganic === "true" },
+      pageId: stripMetaPrefix(row.pageId) || undefined,
+      pageName: row.pageName || undefined,
+      formId: stripMetaPrefix(row.formId) || undefined,
+      formName: row.formName || undefined,
+      adId: stripMetaPrefix(row.adId) || undefined,
+      adSetId: stripMetaPrefix(row.adSetId) || undefined,
+      campaignId: stripMetaPrefix(row.campaignId) || undefined,
+      createdTime: parseImportDate(row.createdTime),
+    },
+  };
+}
+
 /**
  * POST /api/leads/import
- * Bulk create leads from parsed CSV rows (max 1000 per request).
+ * Bulk create leads from parsed CSV rows (max 1000 per request). Supports plain CSVs
+ * and Meta Lead Ads exports (form answers, form/ad/campaign ids). Leads imported without
+ * a project are auto-linked by form / campaign via the remap service.
  */
 r.post("/import", auth, roles("ADMIN", "MANAGER", "BUSINESS"), validateBody(importSchema), async (req, res) => {
   const body = req.body as z.infer<typeof importSchema>;
-  const result = { created: 0, duplicates: 0, failed: 0, errors: [] as { row: number; message: string }[] };
+  const result = {
+    created: 0,
+    duplicates: 0,
+    failed: 0,
+    remapped: 0,
+    unmapped: 0,
+    errors: [] as { row: number; message: string }[],
+  };
+  const pushError = (index: number, message: string) => {
+    if (result.errors.length < 50) result.errors.push({ row: body.rowOffset + index + 2, message });
+  };
+
+  // Meta lead ids are unique: skip leads already received via webhook or a previous import.
+  const metaIds = body.rows.map((row) => stripMetaPrefix(row.metaLeadId)).filter(Boolean);
+  const existingMetaIds = new Set(
+    metaIds.length
+      ? (await Lead.find({ metaLeadId: { $in: metaIds } }).select("metaLeadId").lean()).map((l) => String(l.metaLeadId))
+      : [],
+  );
+  const seenMetaIds = new Set<string>();
+  const unmappedCreated: Types.ObjectId[] = [];
 
   for (let i = 0; i < body.rows.length; i++) {
     const row = body.rows[i];
+    const phone = stripMetaPrefix(row.phone);
+    const email = row.email && /\S+@\S+\.\S+/.test(row.email) ? row.email : "";
+    const imported = buildImportedMeta(row);
+    const metaLeadId = imported?.metaLeadId;
+
+    if (metaLeadId && (existingMetaIds.has(metaLeadId) || seenMetaIds.has(metaLeadId))) {
+      result.duplicates++;
+      continue;
+    }
+
     const parsed = leadInputSchema.safeParse({
-      name: row.name || row.phone || row.email,
-      phone: row.phone,
-      email: row.email && /\S+@\S+\.\S+/.test(row.email) ? row.email : "",
+      name: row.name || phone || email,
+      phone,
+      email,
       campaign: row.campaign,
       notes: row.notes,
       businessProject: body.businessProject,
       source: "IMPORT",
     });
-    if (!parsed.success || (!row.phone && !row.email)) {
+    if (!parsed.success || (!phone && !email)) {
       result.failed++;
-      if (result.errors.length < 50) {
-        result.errors.push({
-          row: i + 2,
-          message: parsed.success ? "Missing phone and email" : parsed.error.issues[0]?.message || "Invalid row",
-        });
-      }
+      pushError(i, parsed.success ? "Missing phone and email" : parsed.error.issues[0]?.message || "Invalid row");
       continue;
     }
     try {
-      const out = await createLeadFromInput(req, parsed.data, { skipDuplicates: body.skipDuplicates });
+      const out = await createLeadFromInput(req, parsed.data, { skipDuplicates: body.skipDuplicates, imported });
+      if (metaLeadId) seenMetaIds.add(metaLeadId);
       if (!out.lead) result.duplicates++;
-      else result.created++;
+      else {
+        result.created++;
+        if (!out.lead.businessProject) unmappedCreated.push(out.lead._id as Types.ObjectId);
+      }
     } catch (error: any) {
       result.failed++;
-      if (result.errors.length < 50) result.errors.push({ row: i + 2, message: error.message });
+      pushError(i, error?.code === 11000 ? "Lead already exists (same Meta lead id)" : error.message);
     }
+  }
+
+  // Link leads imported without a project to a matching project (form id / form name / campaign).
+  if (unmappedCreated.length) {
+    await remapUnmappedLeads();
+    result.unmapped = await Lead.countDocuments({
+      _id: { $in: unmappedCreated },
+      $or: [{ businessProject: { $exists: false } }, { businessProject: null }],
+    });
+    result.remapped = unmappedCreated.length - result.unmapped;
   }
 
   res.json(result);
