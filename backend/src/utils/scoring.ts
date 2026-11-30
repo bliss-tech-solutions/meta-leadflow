@@ -73,7 +73,7 @@ export async function refreshLeadScore(leadId: string) {
       hasFollowup: Boolean(lead.nextFollowUpAt && new Date(lead.nextFollowUpAt) > new Date()),
       ageHours: (Date.now() - new Date(lead.createdAt).getTime()) / 3_600_000,
     });
-    await Lead.updateOne({ _id: leadId }, { $set: { score } });
+    await Lead.updateOne({ _id: leadId }, { $set: { score } }, { timestamps: false });
   } catch {
     // scoring is best-effort
   }

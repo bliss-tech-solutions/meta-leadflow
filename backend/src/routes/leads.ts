@@ -16,6 +16,7 @@ import { escapeRegex } from "../utils/regex";
 import { getBusinessOwnerProjectIds, salesBelongsToProject } from "../utils/tenant";
 import { refreshLeadScore } from "../utils/scoring";
 import { normalizePhone, phoneTail } from "../utils/phone";
+import { matchProduct, productLabel } from "../utils/productMatch";
 import { cleanMetaId } from "../utils/metaId";
 import { emitLeadEvent } from "../sockets";
 import { validateBody, objectId, z } from "../middleware/validate";
@@ -968,7 +969,7 @@ async function createLeadFromInput(
     throw Object.assign(new Error("Select a project for this lead"), { statusCode: 400 });
   }
 
-  const project: any = projectId ? await BusinessProject.findById(projectId).select("_id business name").lean() : null;
+  const project: any = projectId ? await BusinessProject.findById(projectId).select("_id business name city products").lean() : null;
   if (projectId && !project) throw Object.assign(new Error("Project not found"), { statusCode: 400 });
 
   const normalized = input.phone ? normalizePhone(input.phone) : null;
@@ -996,7 +997,16 @@ async function createLeadFromInput(
   if (meta && project?._id) meta.businessId = String(project._id);
   const createdAt = opts.imported?.createdAt && opts.imported.createdAt <= new Date() ? opts.imported.createdAt : undefined;
 
-  const lead = await Lead.create({
+  // Interested product from the form answers, like webhook / remapped leads.
+  let interestedProduct: string | undefined;
+  if (opts.imported && Array.isArray(project?.products) && project.products.length) {
+    const matched = matchProduct((meta?.fieldData as any[]) || [], project.products);
+    interestedProduct = matched || productLabel(project.products[0].type, project.products[0].customType);
+  }
+
+  // Imported leads keep the CSV created_time as BOTH createdAt and updatedAt (Mongoose
+  // timestamps disabled for this save), so they appear as the original historical records.
+  const lead = new Lead({
     name: input.name,
     phone,
     email: input.email || undefined,
@@ -1016,8 +1026,11 @@ async function createLeadFromInput(
     duplicateOf: duplicate?._id,
     createdBy: req.user.id,
     score: opts.imported ? 50 : 40,
-    ...(createdAt ? { createdAt } : {}),
+    ...(interestedProduct ? { interestedProduct } : {}),
+    ...(opts.imported && project?.city ? { city: project.city } : {}),
+    ...(createdAt ? { createdAt, updatedAt: createdAt } : {}),
   });
+  await lead.save(createdAt ? { timestamps: false } : undefined);
 
   await logActivity({
     lead: lead.id,

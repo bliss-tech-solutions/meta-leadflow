@@ -190,7 +190,7 @@ export async function remapUnmappedLeads(): Promise<{ remappedCount: number; sca
           }
         }
 
-        await lead.save();
+        await lead.save({ timestamps: lead.source !== "IMPORT" });
         remappedCount++;
       }
     }

@@ -138,7 +138,7 @@ export async function migrateBusinesses() {
       }).select("_id meta.fieldData");
       for (const lead of leadsToFix) {
         const matched = matchProduct(lead.meta?.fieldData || [], products);
-        await Lead.updateOne({ _id: lead._id }, { $set: { interestedProduct: matched || fallback } });
+        await Lead.updateOne({ _id: lead._id }, { $set: { interestedProduct: matched || fallback } }, { timestamps: false });
         productLeads++;
       }
     }
@@ -188,7 +188,7 @@ async function cleanPrefixedMetaIds() {
     }
     if (!Object.keys(set).length) continue;
     try {
-      await Lead.updateOne({ _id: lead._id }, { $set: set });
+      await Lead.updateOne({ _id: lead._id }, { $set: set }, { timestamps: false });
       leads++;
     } catch (error: any) {
       // A bare metaLeadId may already exist (same lead received twice): leave this copy unchanged.
