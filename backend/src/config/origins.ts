@@ -18,6 +18,17 @@ const isProduction = env.NODE_ENV === "production";
 export const allowedOrigins = Array.from(new Set([...(isProduction ? [] : devOrigins), ...envOrigins]));
 
 /**
+ * FRONTEND_URL entries may contain a "*" wildcard for one subdomain label, e.g.
+ * "https://*.vercel.app" or "https://leadflow-*.vercel.app" (preview deployments).
+ */
+const wildcardPatterns = allowedOrigins
+  .filter((o) => o.includes("*"))
+  .map((o) => {
+    const escaped = o.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[a-z0-9-]+");
+    return new RegExp(`^${escaped}$`, "i");
+  });
+
+/**
  * Shared origin check for Express CORS and Socket.IO.
  *
  * - Requests WITHOUT an Origin header are allowed: the iOS/Android apps, curl and
@@ -32,5 +43,5 @@ export function isAllowedOrigin(origin?: string | null): boolean {
   if (!origin) return true;
   if (!isProduction) return true;
   const clean = String(origin).trim().replace(/\/$/, "");
-  return allowedOrigins.includes(clean);
+  return allowedOrigins.includes(clean) || wildcardPatterns.some((re) => re.test(clean));
 }

@@ -61,7 +61,9 @@ whatsappManager.setIO(io);
 
 // Security
 app.disable("x-powered-by");
-app.use(helmet());
+// The API is consumed cross-origin by the web frontend, so allow its resources
+// (documents, images) to be embedded from other origins; CORS still applies.
+app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
 
 app.set("trust proxy", 1);
 
@@ -274,3 +276,6 @@ const shutdown = (signal: string) => {
 
 process.once("SIGTERM", () => shutdown("SIGTERM"));
 process.once("SIGINT", () => shutdown("SIGINT"));
+
+// Default export for serverless platforms (e.g. Vercel) that wrap the Express app.
+export default app;
