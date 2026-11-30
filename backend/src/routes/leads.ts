@@ -1213,7 +1213,7 @@ function buildImportedMeta(row: ImportRow, contact: { name: string; email: strin
  * and Meta Lead Ads exports (form answers, form/ad/campaign ids). Leads imported without
  * a project are auto-linked by form / campaign via the remap service.
  */
-r.post("/import", auth, roles("ADMIN", "MANAGER", "BUSINESS"), validateBody(importSchema), async (req, res) => {
+r.post("/import", auth, roles("ADMIN"), validateBody(importSchema), async (req, res) => {
   const body = req.body as z.infer<typeof importSchema>;
   const result = {
     created: 0,

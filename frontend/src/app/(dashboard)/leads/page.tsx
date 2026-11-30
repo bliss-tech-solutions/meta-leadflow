@@ -23,6 +23,7 @@ import {
   UserRound,
   Sparkles,
   FileUp,
+  SlidersHorizontal,
   Phone,
   KanbanSquare,
   Bookmark,
@@ -142,6 +143,8 @@ export default function Leads() {
   const currentUser = getUser();
   const role = currentUser?.role;
   const isAdmin = role === "ADMIN" || role === "MANAGER";
+  /** Only platform admins may bulk-import leads (enforced by the API too). */
+  const canImport = role === "ADMIN";
   const canManageTeam = isAdmin || role === "BUSINESS";
   const canWhatsApp = role === "BUSINESS" || role === "SALES";
 
@@ -167,6 +170,7 @@ export default function Leads() {
   const [tagOpen, setTagOpen] = useState(false);
   const [tagValue, setTagValue] = useState("");
   const [importOpen, setImportOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [waLead, setWaLead] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [remapping, setRemapping] = useState(false);
@@ -318,6 +322,14 @@ export default function Leads() {
   }
 
   const hasActiveFilters = useMemo(() => JSON.stringify(filters) !== JSON.stringify(emptyFilters), [filters]);
+  /** Dropdown filters in use (search box and quick chips are shown separately). */
+  const activeFilterCount = useMemo(
+    () =>
+      (Object.keys(emptyFilters) as (keyof Filters)[]).filter(
+        (k) => k !== "search" && k !== "quick" && filters[k] !== emptyFilters[k],
+      ).length,
+    [filters],
+  );
   const projectOptions = projects.filter((p) => !filters.business || String(p.business?._id || p.business) === filters.business);
   const eligibleForAssign = salesUsers.filter((s) => s.isActive !== false);
 
@@ -361,7 +373,21 @@ export default function Leads() {
                 <KanbanSquare size={14} /> Pipeline
               </Link>
             )}
-            {canManageTeam && (
+            <button
+              onClick={() => setFiltersOpen((o) => !o)}
+              className={`${btn.secondary} ${filtersOpen || activeFilterCount ? "border-indigo-300! bg-indigo-50! text-indigo-700!" : ""}`}
+              aria-expanded={filtersOpen}
+              aria-controls="lead-filters"
+              title={filtersOpen ? "Hide filters" : "Show filters"}
+            >
+              <SlidersHorizontal size={14} /> Filters
+              {activeFilterCount > 0 && (
+                <span className="ml-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-indigo-600 px-1 text-[10px] font-bold text-white">
+                  {activeFilterCount}
+                </span>
+              )}
+            </button>
+            {canImport && (
               <button onClick={() => setImportOpen(true)} className={btn.secondary}>
                 <FileUp size={14} /> Import CSV
               </button>
@@ -377,8 +403,11 @@ export default function Leads() {
           </div>
         </div>
 
-        {/* Filters */}
-        <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 bg-slate-50/50 px-3 py-3 sm:px-4">
+        {/* Filters (toggled by the Filters button) */}
+        <div
+          id="lead-filters"
+          className={`${filtersOpen ? "flex" : "hidden"} flex-wrap items-center gap-2 border-b border-slate-100 bg-slate-50/50 px-3 py-3 sm:px-4`}
+        >
           {isAdmin && (
             <select
               value={filters.business}
@@ -837,7 +866,7 @@ export default function Leads() {
         }}
       />
 
-      <ImportLeadsModal open={importOpen} onClose={() => setImportOpen(false)} projects={projects} onDone={() => void load(1)} />
+      {canImport && <ImportLeadsModal open={importOpen} onClose={() => setImportOpen(false)} projects={projects} onDone={() => void load(1)} />}
 
       <WhatsAppSendDrawer leadId={waLead} onClose={() => setWaLead(null)} />
     </div>
