@@ -218,7 +218,12 @@ export default function SettingsScreen() {
           size="sm"
           className="mt-2 self-start"
           onPress={async () => {
-            const st = await registerForPush().catch(() => "unavailable" as const);
+            let st: "granted" | "denied" | "unavailable";
+            try {
+              st = await registerForPush();
+            } catch (e: any) {
+              return toast.error("Push notifications not working", e?.message || "Could not register this phone.");
+            }
             if (st === "denied") return toast.warn("Notifications are off", "Enable them for LeadFlow in your phone settings.");
             if (st === "unavailable") return toast.warn("Push not available here", "Remote push needs a development or store build — it does not work in Expo Go.");
             await post("/notifications/test-push").catch(() => undefined);

@@ -1,3 +1,5 @@
+import fs from "fs";
+import path from "path";
 import type { ConfigContext, ExpoConfig } from "expo/config";
 
 /**
@@ -32,6 +34,23 @@ const VARIANTS: Record<Variant, { name: string; slug: string; scheme: string; bu
 
 const v = VARIANTS[VARIANT];
 
+/**
+ * Firebase config — REQUIRED for Android push (FCM). Without it the phone cannot get a
+ * push token. Each app package (com.leadflow.partner / com.leadflow.admin) must be
+ * registered in Firebase. Lookup order:
+ *   1. GOOGLE_SERVICES_JSON_<VARIANT> / GOOGLE_SERVICES_JSON (EAS "file" env variable path)
+ *   2. ./google-services.<variant>.json
+ *   3. ./google-services.json (one Firebase project containing both Android apps)
+ */
+function googleServicesFile(): string | undefined {
+  const fromEnv = process.env[`GOOGLE_SERVICES_JSON_${VARIANT.toUpperCase()}`] || process.env.GOOGLE_SERVICES_JSON;
+  if (fromEnv) return fromEnv;
+  for (const file of [`./google-services.${VARIANT}.json`, "./google-services.json"]) {
+    if (fs.existsSync(path.join(__dirname, file))) return file;
+  }
+  return undefined;
+}
+
 export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: v.name,
@@ -55,6 +74,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   },
   android: {
     package: v.bundleId,
+    googleServicesFile: googleServicesFile(),
     adaptiveIcon: {
       backgroundColor: "#EEF2FF",
       foregroundImage: "./assets/android-icon-foreground.png",

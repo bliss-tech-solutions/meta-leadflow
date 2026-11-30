@@ -176,7 +176,8 @@ export async function remapUnmappedLeads(): Promise<{ remappedCount: number; sca
         lead.meta.businessId = String(matchedProjectId);
 
         // If lead was unassigned and released, assign it to an eligible salesperson under that project
-        if (!lead.assignedTo && lead.deliveryStatus === "RELEASED") {
+        // CSV-imported leads are historical records and are never auto-assigned.
+        if (!lead.assignedTo && lead.deliveryStatus === "RELEASED" && lead.source !== "IMPORT") {
           try {
             const assignee = await chooseRandomSalesperson(matchedProjectId);
             if (assignee) {

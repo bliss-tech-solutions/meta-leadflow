@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { Platform } from "react-native";
+import { AppState, Platform } from "react-native";
 import { isRunningInExpoGo } from "expo";
 import * as Device from "expo-device";
 import { router } from "expo-router";
@@ -13,6 +13,11 @@ import { toast } from "../ui/toast";
 type NotificationsModule = typeof import("expo-notifications");
 
 const PUSH_TOKEN_KEY = "leadflow.pushToken";
+const PUSH_REGISTERED_AT_KEY = "leadflow.pushRegisteredAt";
+/** Re-register at most this often when the app returns to the foreground. */
+const REFRESH_EVERY_MS = 6 * 60 * 60 * 1000;
+/** Retry delays after a failed registration (slow / cold-starting API, flaky network). */
+const RETRY_DELAYS_MS = [10_000, 30_000, 90_000];
 
 /**
  * Expo Go (Android) removed remote push in SDK 53 and logs errors when
@@ -75,15 +80,46 @@ export async function registerForPush(): Promise<"granted" | "denied" | "unavail
     status = req.status;
   }
   if (status !== "granted") return "denied";
-  if (!EAS_PROJECT_ID) return "unavailable";
+  if (!EAS_PROJECT_ID) throw new Error("This build has no EAS project id, so it cannot receive push notifications.");
 
-  const { data: token } = await N.getExpoPushTokenAsync({ projectId: EAS_PROJECT_ID });
-  await api("/notifications/push-token", {
-    method: "POST",
-    body: { token, platform: Platform.OS === "ios" ? "ios" : "android", deviceName: Device.deviceName || Device.modelName || undefined },
-  });
+  let token: string;
+  try {
+    token = (await N.getExpoPushTokenAsync({ projectId: EAS_PROJECT_ID })).data;
+  } catch (e: any) {
+    // Typical on Android when Firebase (google-services.json) is not configured for this app package.
+    throw new Error(`Could not get a push token from this phone: ${e?.message || "unknown error"}`);
+  }
+  try {
+    await api("/notifications/push-token", {
+      method: "POST",
+      body: { token, platform: Platform.OS === "ios" ? "ios" : "android", deviceName: Device.deviceName || Device.modelName || undefined },
+    });
+  } catch (e: any) {
+    throw new Error(`Could not register this phone with the server: ${e?.message || "network error"}`);
+  }
   await SecureStore.setItemAsync(PUSH_TOKEN_KEY, token);
+  await SecureStore.setItemAsync(PUSH_REGISTERED_AT_KEY, String(Date.now()));
   return "granted";
+}
+
+/** Register with retries; never throws. Used automatically after sign-in and on app resume. */
+async function registerWithRetry(isCancelled: () => boolean) {
+  for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
+    if (isCancelled()) return;
+    try {
+      await registerForPush();
+      return;
+    } catch (e: any) {
+      if (__DEV__) console.warn("[push] registration failed", e?.message);
+      if (attempt === RETRY_DELAYS_MS.length) return;
+      await new Promise((r) => setTimeout(r, RETRY_DELAYS_MS[attempt]));
+    }
+  }
+}
+
+async function registrationIsStale() {
+  const at = Number((await SecureStore.getItemAsync(PUSH_REGISTERED_AT_KEY)) || 0);
+  return !at || Date.now() - at > REFRESH_EVERY_MS;
 }
 
 function openFromNotification(data: any) {
@@ -106,9 +142,22 @@ export function usePushNotifications() {
   // IS_EXPO_GO is constant for the lifetime of the app, so hook order never changes.
   const lastResponse = N ? N.useLastNotificationResponse() : null;
 
+  // Register after sign-in (with retries), again when the app comes back to the
+  // foreground if the last registration is old, and whenever the OS rotates the token.
   useEffect(() => {
     if (!N || status !== "signedIn") return;
-    registerForPush().catch(() => undefined);
+    let cancelled = false;
+    const isCancelled = () => cancelled;
+    void registerWithRetry(isCancelled);
+    const appState = AppState.addEventListener("change", async (next) => {
+      if (next === "active" && (await registrationIsStale())) void registerWithRetry(isCancelled);
+    });
+    const tokenChanged = N.addPushTokenListener(() => void registerWithRetry(isCancelled));
+    return () => {
+      cancelled = true;
+      appState.remove();
+      tokenChanged.remove();
+    };
   }, [status]);
 
   // Cold start from a notification tap.

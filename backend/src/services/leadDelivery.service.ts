@@ -786,6 +786,8 @@ export async function assignUnassignedLeads(io: any) {
     assignedTo: { $exists: false },
     businessProject: { $exists: true, $ne: null },
     status: "NEW",
+    // CSV-imported leads are historical records and are never auto-assigned.
+    source: { $ne: "IMPORT" },
     createdAt: { $gte: since },
   })
     .sort({ createdAt: 1 })

@@ -81,6 +81,20 @@ export async function unregisterPushToken(userId: string | Types.ObjectId, token
   return PushToken.deleteOne({ user: userId, token });
 }
 
+/**
+ * Delivery errors are logged with the target app so a misconfigured app is obvious
+ * (e.g. InvalidCredentials = the FCM V1 key is not uploaded to that app's EAS project).
+ */
+function logPushError(stage: "send" | "receipt", app: string | undefined, error?: string, message?: string) {
+  const hint =
+    error === "InvalidCredentials"
+      ? `Upload the FCM V1 service-account key for the ${app === "ADMIN" ? "LeadFlow Admin" : "LeadFlow Partner"} EAS project (eas credentials -p android).`
+      : error === "MismatchSenderId"
+        ? "google-services.json in the app build does not match the FCM key uploaded to EAS."
+        : undefined;
+  logger.warn(`[push] ${stage} error`, { app: app || "unknown", error, message, hint });
+}
+
 /** Tickets waiting for a delivery receipt: receiptId -> token. */
 const pendingReceipts = new Map<string, string>();
 
@@ -105,11 +119,15 @@ export async function sendPushNotification(
   if (!allowed.length) return;
 
   const appFor = (role: string) => (role === "ADMIN" || role === "MANAGER" ? ["ADMIN", "ALL"] : ["PARTNER", "SALES", "ALL"]);
-  const tokens: { token: string }[] = [];
+  const tokens: { token: string; app?: string }[] = [];
   for (const u of allowed as any[]) {
-    const docs = await PushToken.find({ user: u._id, isActive: true, app: { $in: appFor(u.role) } }).select("token").lean();
-    tokens.push(...docs);
+    const docs = await PushToken.find({ user: u._id, isActive: true, app: { $in: appFor(u.role) } }).select("token app").lean();
+    tokens.push(...(docs as any[]));
   }
+  if (!tokens.length) {
+    logger.info("[push] no registered device for recipients", { users: allowed.length, roles: [...new Set(allowed.map((u: any) => u.role))] });
+  }
+  const appByToken = new Map(tokens.map((t) => [t.token, t.app || "ALL"]));
 
   const messages: ExpoPushMessage[] = tokens
     .filter((t) => isExpoPushToken(t.token))
@@ -136,6 +154,8 @@ export async function sendPushNotification(
         if (ticket.status === "ok") pendingReceipts.set(ticket.id, token);
         else if (ticket.details?.error === "DeviceNotRegistered") {
           await PushToken.updateMany({ token }, { $set: { isActive: false } });
+        } else {
+          logPushError("send", appByToken.get(token), ticket.details?.error, ticket.message);
         }
       }
     } catch (error: any) {
@@ -162,7 +182,8 @@ export async function processPushReceipts() {
           if (receipt.details?.error === "DeviceNotRegistered" && token) {
             await PushToken.updateMany({ token }, { $set: { isActive: false } });
           } else {
-            logger.warn("[push] delivery error", { error: receipt.details?.error, message: receipt.message });
+            const tokenDoc: any = token ? await PushToken.findOne({ token }).select("app").lean() : null;
+            logPushError("receipt", tokenDoc?.app, receipt.details?.error, receipt.message);
           }
         }
       }

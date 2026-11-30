@@ -21,7 +21,6 @@ import { emitLeadEvent } from "../sockets";
 import { validateBody, objectId, z } from "../middleware/validate";
 import { Types } from "mongoose";
 import { visibleLeadFilter, canAccessLead, leadScope } from "../utils/leadAccess";
-import { chooseRandomSalesperson } from "../services/leadDelivery.service";
 
 const r = Router();
 
@@ -991,16 +990,8 @@ async function createLeadFromInput(
     assignee = input.assignedTo;
   }
 
-  // Imported leads are distributed like Meta / LeadSync leads (respects daily limits).
-  let autoAssigned = false;
-  if (!assignee && opts.imported && project?._id) {
-    const picked = await chooseRandomSalesperson(project._id).catch(() => null);
-    if (picked) {
-      assignee = String(picked._id);
-      autoAssigned = true;
-    }
-  }
-
+  // Imported leads are historical records: they are never auto-assigned (see
+  // IMPORTED_SOURCE in leadDelivery / leadRemap); admins assign or follow up manually.
   const meta = opts.imported?.meta ? { ...opts.imported.meta } : undefined;
   if (meta && project?._id) meta.businessId = String(project._id);
   const createdAt = opts.imported?.createdAt && opts.imported.createdAt <= new Date() ? opts.imported.createdAt : undefined;
@@ -1018,7 +1009,7 @@ async function createLeadFromInput(
     business: project?.business,
     assignedTo: assignee,
     assignedAt: assignee ? new Date() : undefined,
-    assignmentSource: assignee ? (autoAssigned ? "AUTO" : "MANUAL") : undefined,
+    assignmentSource: assignee ? "MANUAL" : undefined,
     deliveryStatus: "RELEASED",
     tags: input.tags,
     notes: input.notes || undefined,
@@ -1039,7 +1030,10 @@ async function createLeadFromInput(
     await Note.create({ lead: lead._id, author: req.user.id, body: input.notes });
   }
   void refreshLeadScore(lead.id);
-  emitLeadEvent(req.app.get("io"), "new_lead", { lead: lead.toObject() }, { assignedTo: assignee, business: project?.business });
+  // Bulk imports would flood every open dashboard with "new lead" toasts; the import modal refreshes the list itself.
+  if (!opts.imported) {
+    emitLeadEvent(req.app.get("io"), "new_lead", { lead: lead.toObject() }, { assignedTo: assignee, business: project?.business });
+  }
   return { lead, duplicate };
 }
 
