@@ -180,7 +180,7 @@ export default function ImportLeadsModal({ open, onClose, onDone, projects }: Pr
         reset();
         onClose();
       }}
-      size="lg"
+      size="xl"
       title="Import leads from CSV"
       subtitle="Spreadsheets or Meta Lead Ads exports. Columns are matched automatically; duplicates are detected by lead id, phone and email."
       footer={
