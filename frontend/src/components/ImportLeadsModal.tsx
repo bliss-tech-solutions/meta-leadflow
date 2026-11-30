@@ -1,12 +1,15 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { FileUp, Loader2, CheckCircle2, Sparkles, AlertTriangle } from "lucide-react";
+import { FileUp, Loader2, CheckCircle2, Sparkles, AlertTriangle, ChevronDown } from "lucide-react";
 import Modal, { btn, field } from "./Modal";
 import { api } from "../lib/api";
 import {
-  TARGETS,
-  type TargetKey,
+  CONTACT_FIELDS,
+  SOURCE_FIELDS,
+  type FieldKey,
+  type Mapping,
+  answerColumns,
   buildImportRows,
   guessMapping,
   isMetaExport,
@@ -33,12 +36,26 @@ type ImportResult = {
   errors: { row: number; message: string }[];
 };
 
+/** Preview columns, shown only when mapped. */
+const PREVIEW: { key: FieldKey; label: string }[] = [
+  { key: "name", label: "Name" },
+  { key: "phone", label: "Phone" },
+  { key: "email", label: "Email" },
+  { key: "campaign", label: "Campaign" },
+  { key: "adName", label: "Ad name" },
+  { key: "adId", label: "Ad ID" },
+  { key: "formName", label: "Form" },
+  { key: "platform", label: "Platform" },
+  { key: "createdTime", label: "Created" },
+];
+
 export default function ImportLeadsModal({ open, onClose, onDone, projects }: Props) {
   const [fileName, setFileName] = useState("");
   const [headers, setHeaders] = useState<string[]>([]);
   const [body, setBody] = useState<string[][]>([]);
   const [skippedTest, setSkippedTest] = useState(0);
-  const [mapping, setMapping] = useState<Partial<Record<TargetKey, number>>>({});
+  const [mapping, setMapping] = useState<Mapping>({});
+  const [showSource, setShowSource] = useState(true);
   const [project, setProject] = useState("");
   const [skipDuplicates, setSkipDuplicates] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -71,15 +88,30 @@ export default function ImportLeadsModal({ open, onClose, onDone, projects }: Pr
       setHeaders(parsed.headers);
       setBody(real);
       setSkippedTest(parsed.rows.length - real.length);
-      setMapping(guessMapping(parsed.headers));
+      setMapping(guessMapping(parsed.headers, real));
     } catch (e: any) {
       setError(e?.message || "Could not read this file");
     }
   }
 
   const previewRows = useMemo(() => buildImportRows(headers, body.slice(0, 5), mapping), [headers, body, mapping]);
-  const questions = useMemo(() => previewRows.flatMap((r) => r.fieldData || []).map((f) => f.name), [previewRows]);
-  const questionNames = useMemo(() => Array.from(new Set(questions)), [questions]);
+  const answers = useMemo(() => answerColumns(headers, mapping), [headers, mapping]);
+  const previewCols = PREVIEW.filter((c) => mapping[c.key] !== undefined);
+  const mappedCount = Object.keys(mapping).length;
+
+  function setField(key: FieldKey, value: string) {
+    setMapping((m) => {
+      const next = { ...m };
+      if (value === "") delete next[key];
+      else {
+        const idx = Number(value);
+        // One column feeds one field: unmap it from any other field first.
+        (Object.keys(next) as FieldKey[]).forEach((k) => next[k] === idx && delete next[k]);
+        next[key] = idx;
+      }
+      return next;
+    });
+  }
 
   async function submit() {
     setError("");
@@ -120,6 +152,27 @@ export default function ImportLeadsModal({ open, onClose, onDone, projects }: Pr
     }
   }
 
+  const fieldSelect = (f: { key: FieldKey; label: string }) => (
+    <label key={f.key} className="text-[11px] font-semibold text-slate-600">
+      <span className="flex items-center gap-1">
+        {f.label}
+        {mapping[f.key] !== undefined && <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" title="Mapped" />}
+      </span>
+      <select
+        value={mapping[f.key] ?? ""}
+        onChange={(e) => setField(f.key, e.target.value)}
+        className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs"
+      >
+        <option value="">— Not imported —</option>
+        {headers.map((h, i) => (
+          <option key={i} value={i}>
+            {h || `Column ${i + 1}`}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+
   return (
     <Modal
       open={open}
@@ -129,7 +182,7 @@ export default function ImportLeadsModal({ open, onClose, onDone, projects }: Pr
       }}
       size="lg"
       title="Import leads from CSV"
-      subtitle="Spreadsheets or Meta Lead Ads exports (UTF-16 / tab separated supported). Duplicates are detected by Meta lead id, phone and email."
+      subtitle="Spreadsheets or Meta Lead Ads exports. Columns are matched automatically; duplicates are detected by lead id, phone and email."
       footer={
         result ? (
           <button className={btn.primary} onClick={() => { reset(); onClose(); }}>
@@ -184,7 +237,7 @@ export default function ImportLeadsModal({ open, onClose, onDone, projects }: Pr
             <span>
               {fileName ? (
                 <>
-                  <b className="text-slate-800">{fileName}</b> · {body.length} rows
+                  <b className="text-slate-800">{fileName}</b> · {body.length} rows · {headers.length} columns
                   {skippedTest > 0 && <> · {skippedTest} test lead skipped</>}
                 </>
               ) : (
@@ -206,16 +259,21 @@ export default function ImportLeadsModal({ open, onClose, onDone, projects }: Pr
 
           {headers.length > 0 && (
             <>
-              {metaExport && (
-                <div className="flex items-start gap-2 rounded-xl bg-indigo-50 p-3 text-xs text-indigo-800">
-                  <Sparkles size={14} className="mt-0.5 shrink-0" />
-                  <span>
-                    Meta Lead Ads export detected. Lead id, form, ad, campaign, platform and {questionNames.length} form answer
-                    {questionNames.length === 1 ? "" : "s"} will be saved on each lead. Leave project on <b>Auto-map</b> to link
-                    leads by form / campaign.
-                  </span>
-                </div>
-              )}
+              <div className="flex items-start gap-2 rounded-xl bg-indigo-50 p-3 text-xs text-indigo-800">
+                <Sparkles size={14} className="mt-0.5 shrink-0" />
+                <span>
+                  {metaExport ? "Meta Lead Ads export detected. " : ""}
+                  <b>{mappedCount}</b> columns matched automatically
+                  {answers.length > 0 && (
+                    <>
+                      {" "}· <b>{answers.length}</b> other column{answers.length === 1 ? "" : "s"} (
+                      {answers.slice(0, 3).map((i) => prettyQuestion(headers[i])).join(", ")}
+                      {answers.length > 3 ? "…" : ""}) saved as form answers
+                    </>
+                  )}
+                  . Check the mapping below before importing.
+                </span>
+              </div>
 
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="text-xs font-semibold text-slate-700">
@@ -235,56 +293,47 @@ export default function ImportLeadsModal({ open, onClose, onDone, projects }: Pr
                 </label>
               </div>
 
-              <div className="grid gap-2 sm:grid-cols-5">
-                {TARGETS.map((t) => (
-                  <label key={t.key} className="text-[11px] font-semibold text-slate-600">
-                    {t.label}
-                    <select
-                      value={mapping[t.key] ?? ""}
-                      onChange={(e) =>
-                        setMapping((m) => {
-                          const next = { ...m };
-                          if (e.target.value === "") delete next[t.key];
-                          else next[t.key] = Number(e.target.value);
-                          return next;
-                        })
-                      }
-                      className="mt-1 w-full rounded-lg border border-slate-200 px-2 py-1.5 text-xs"
-                    >
-                      <option value="">—</option>
-                      {headers.map((h, i) => (
-                        <option key={i} value={i}>
-                          {h || `Column ${i + 1}`}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                ))}
+              <div>
+                <p className="mb-1.5 text-xs font-semibold text-slate-700">Contact details</p>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">{CONTACT_FIELDS.map(fieldSelect)}</div>
+              </div>
+
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setShowSource((v) => !v)}
+                  className="mb-1.5 flex items-center gap-1 text-xs font-semibold text-slate-700"
+                >
+                  <ChevronDown size={13} className={`transition ${showSource ? "" : "-rotate-90"}`} />
+                  Lead source (ad, form, campaign)
+                  <span className="font-normal text-slate-400">
+                    · {SOURCE_FIELDS.filter((f) => mapping[f.key] !== undefined).length} of {SOURCE_FIELDS.length} matched
+                  </span>
+                </button>
+                {showSource && <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{SOURCE_FIELDS.map(fieldSelect)}</div>}
               </div>
 
               <div className="overflow-x-auto rounded-xl border border-slate-200">
-                <table className="w-full min-w-[520px] text-left text-[11px]">
+                <table className="w-full min-w-[640px] text-left text-[11px]">
                   <thead className="bg-slate-50 text-slate-500">
                     <tr>
-                      {TARGETS.map((t) => (
-                        <th key={t.key} className="px-3 py-2 font-semibold">
-                          {t.label}
+                      {previewCols.map((c) => (
+                        <th key={c.key} className="whitespace-nowrap px-3 py-2 font-semibold">
+                          {c.label}
                         </th>
                       ))}
-                      {metaExport && <th className="px-3 py-2 font-semibold">Form</th>}
-                      {metaExport && <th className="px-3 py-2 font-semibold">Answers</th>}
+                      {answers.length > 0 && <th className="px-3 py-2 font-semibold">Form answers</th>}
                     </tr>
                   </thead>
                   <tbody>
                     {previewRows.map((r, i) => (
                       <tr key={i} className="border-t border-slate-100 align-top">
-                        {TARGETS.map((t) => (
-                          <td key={t.key} className="max-w-[160px] truncate px-3 py-2 text-slate-700">
-                            {r[t.key] || <span className="text-slate-300">—</span>}
+                        {previewCols.map((c) => (
+                          <td key={c.key} className="max-w-[150px] truncate px-3 py-2 text-slate-700" title={String(r[c.key] ?? "")}>
+                            {r[c.key] || <span className="text-slate-300">—</span>}
                           </td>
                         ))}
-                        {metaExport && <td className="max-w-[140px] truncate px-3 py-2 text-slate-700">{r.formName || "—"}</td>}
-                        {metaExport && (
+                        {answers.length > 0 && (
                           <td className="min-w-[200px] px-3 py-2 text-slate-600">
                             {(r.fieldData || []).map((f) => (
                               <div key={f.name} className="truncate" title={`${prettyQuestion(f.name)}: ${f.values.join(", ")}`}>
