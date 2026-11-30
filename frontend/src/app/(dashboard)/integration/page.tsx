@@ -21,25 +21,18 @@ import {
 type TabType = "meta" | "leadsync";
 
 const LEADSYNC_TEMPLATE_JSON = `{
-  "lead_id": "{{lead_id}}",
-  "name": "{{full_name}}",
-  "email": "{{email}}",
-  "phone": "{{phone_number}}",
-  "page_id": "{{page_id}}",
-  "page_name": "{{page_name}}",
-  "form_id": "{{form_id}}",
-  "form_name": "{{form_name}}",
-  "campaign_id": "{{campaign_id}}",
-  "campaign_name": "{{campaign_name}}",
-  "ad_id": "{{ad_id}}",
-  "ad_name": "{{ad_name}}",
-  "created_time": "{{created_time}}",
-  "form_data": {
-    "budget": "{{budget}}",
-    "city": "{{city}}",
-    "preferred_bhk": "{{preferred_bhk}}",
-    "requirement": "{{requirement}}"
-  }
+  "lead_id": "%leadgen_id%",
+  "full_name": "%full_name%",
+  "email": "%email%",
+  "phone_number": "%phone_number%",
+  "page_id": "%page_id%",
+  "page_name": "%page_name%",
+  "form_id": "%form_id%",
+  "form_name": "%form_name%",
+  "ad_account_id": "%ad_account_id%",
+  "platform": "%platform%",
+  "created_time": "%created_time%",
+  "form_data": "%all_fields%"
 }`;
 
 const LEADSYNC_SAMPLE_DATA_JSON = `{
