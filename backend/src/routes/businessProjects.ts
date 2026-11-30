@@ -18,6 +18,7 @@ import { remapUnmappedLeads } from "../services/leadRemap.service";
 import { containsRegex, exactRegex } from "../utils/regex";
 import { salesBelongsToProject, stripQuota } from "../utils/tenant";
 import { invalidateUser } from "../utils/userCache";
+import { cleanMetaId } from "../utils/metaId";
 
 const r = Router();
 
@@ -463,9 +464,9 @@ r.post("/", auth, roles("ADMIN", "MANAGER"), async (req, res) => {
     metaSources: (Array.isArray(body.metaSources) ? body.metaSources : [])
       .map((m: any) => ({
         pageName: m.pageName ? String(m.pageName).trim() : "",
-        pageId: m.pageId ? String(m.pageId).trim() : "",
+        pageId: cleanMetaId(m.pageId),
         formName: m.formName ? String(m.formName).trim() : "",
-        formId: m.formId ? String(m.formId).trim() : "",
+        formId: cleanMetaId(m.formId),
       }))
       .filter((m: any) => m.pageName || m.pageId || m.formName || m.formId),
     documents,
@@ -573,9 +574,9 @@ r.patch("/:id", auth, roles("ADMIN", "MANAGER"), async (req, res) => {
       project.metaSources = (Array.isArray(req.body.metaSources) ? req.body.metaSources : [])
         .map((m: any) => ({
           pageName: m.pageName ? String(m.pageName).trim() : "",
-          pageId: m.pageId ? String(m.pageId).trim() : "",
+          pageId: cleanMetaId(m.pageId),
           formName: m.formName ? String(m.formName).trim() : "",
-          formId: m.formId ? String(m.formId).trim() : "",
+          formId: cleanMetaId(m.formId),
         }))
         .filter((m: any) => m.pageName || m.pageId || m.formName || m.formId);
     } else if (key === "products" && "products" in (req.body ?? {})) {

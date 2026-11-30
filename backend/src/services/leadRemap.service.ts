@@ -3,10 +3,16 @@ import { BusinessProject } from "../models/BusinessProject";
 import { logger } from "../config/logger";
 import { chooseRandomSalesperson } from "./leadDelivery.service";
 import { matchProduct, productLabel } from "../utils/productMatch";
+import { cleanMetaId } from "../utils/metaId";
 
 function clean(str?: any): string {
   if (!str) return "";
   return String(str).trim().toLowerCase();
+}
+
+/** Meta ids without export prefixes ("f:123" → "123"), lower-cased for comparison. */
+function cleanId(value?: any): string {
+  return cleanMetaId(value).toLowerCase();
 }
 
 /**
@@ -61,11 +67,11 @@ export async function remapUnmappedLeads(): Promise<{ remappedCount: number; sca
         if (ml.meta?.formName && !formNameToProject.has(clean(ml.meta.formName))) {
           formNameToProject.set(clean(ml.meta.formName), ml.businessProject);
         }
-        if (ml.meta?.formId && !formIdToProject.has(clean(ml.meta.formId))) {
-          formIdToProject.set(clean(ml.meta.formId), ml.businessProject);
+        if (ml.meta?.formId && !formIdToProject.has(cleanId(ml.meta.formId))) {
+          formIdToProject.set(cleanId(ml.meta.formId), ml.businessProject);
         }
-        if (ml.meta?.pageId && !pageIdToProject.has(clean(ml.meta.pageId))) {
-          pageIdToProject.set(clean(ml.meta.pageId), ml.businessProject);
+        if (ml.meta?.pageId && !pageIdToProject.has(cleanId(ml.meta.pageId))) {
+          pageIdToProject.set(cleanId(ml.meta.pageId), ml.businessProject);
         }
       }
     }
@@ -75,8 +81,8 @@ export async function remapUnmappedLeads(): Promise<{ remappedCount: number; sca
     for (const lead of unmappedLeads) {
       let matchedProjectId: any = null;
 
-      const leadFormId = clean(lead.meta?.formId);
-      const leadPageId = clean(lead.meta?.pageId);
+      const leadFormId = cleanId(lead.meta?.formId);
+      const leadPageId = cleanId(lead.meta?.pageId);
       const leadFormName = clean(lead.formName || lead.meta?.formName);
       const leadPageName = clean(lead.meta?.pageName);
       const leadCampaign = clean(lead.campaign);
@@ -95,8 +101,8 @@ export async function remapUnmappedLeads(): Promise<{ remappedCount: number; sca
 
         const sources = Array.isArray(p.metaSources) ? p.metaSources : [];
         for (const s of sources) {
-          const sFormId = clean(s.formId);
-          const sPageId = clean(s.pageId);
+          const sFormId = cleanId(s.formId);
+          const sPageId = cleanId(s.pageId);
           const sFormName = clean(s.formName);
           const sPageName = clean(s.pageName);
 

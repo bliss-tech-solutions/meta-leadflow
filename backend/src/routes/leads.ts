@@ -16,6 +16,7 @@ import { escapeRegex } from "../utils/regex";
 import { getBusinessOwnerProjectIds, salesBelongsToProject } from "../utils/tenant";
 import { refreshLeadScore } from "../utils/scoring";
 import { normalizePhone, phoneTail } from "../utils/phone";
+import { cleanMetaId } from "../utils/metaId";
 import { emitLeadEvent } from "../sockets";
 import { validateBody, objectId, z } from "../middleware/validate";
 import { Types } from "mongoose";
@@ -1077,11 +1078,6 @@ const importSchema = z.object({
 
 type ImportRow = z.infer<typeof importSchema>["rows"][number];
 
-/** Strip Meta export prefixes such as "l:123", "f:456", "p:+91...". */
-function stripMetaPrefix(value: string): string {
-  return String(value || "").replace(/^(?:l|ag|as|c|f|p|pg):/i, "").trim();
-}
-
 function parseImportDate(value: string): Date | undefined {
   if (!value) return undefined;
   const d = new Date(value);
@@ -1099,19 +1095,19 @@ function buildImportedMeta(row: ImportRow): ImportedMetaData | undefined {
     ...(row.adSetName ? [{ name: "adset_name", values: [row.adSetName] }] : []),
   ];
   return {
-    metaLeadId: stripMetaPrefix(row.metaLeadId) || undefined,
+    metaLeadId: cleanMetaId(row.metaLeadId) || undefined,
     formName: row.formName || undefined,
     meta: {
       fieldData,
       formData: null,
       rawPayload: { importedFromCsv: true, platform: row.platform || undefined, isOrganic: row.isOrganic === "true" },
-      pageId: stripMetaPrefix(row.pageId) || undefined,
+      pageId: cleanMetaId(row.pageId) || undefined,
       pageName: row.pageName || undefined,
-      formId: stripMetaPrefix(row.formId) || undefined,
+      formId: cleanMetaId(row.formId) || undefined,
       formName: row.formName || undefined,
-      adId: stripMetaPrefix(row.adId) || undefined,
-      adSetId: stripMetaPrefix(row.adSetId) || undefined,
-      campaignId: stripMetaPrefix(row.campaignId) || undefined,
+      adId: cleanMetaId(row.adId) || undefined,
+      adSetId: cleanMetaId(row.adSetId) || undefined,
+      campaignId: cleanMetaId(row.campaignId) || undefined,
       createdTime: parseImportDate(row.createdTime),
     },
   };
@@ -1138,7 +1134,7 @@ r.post("/import", auth, roles("ADMIN", "MANAGER", "BUSINESS"), validateBody(impo
   };
 
   // Meta lead ids are unique: skip leads already received via webhook or a previous import.
-  const metaIds = body.rows.map((row) => stripMetaPrefix(row.metaLeadId)).filter(Boolean);
+  const metaIds = body.rows.map((row) => cleanMetaId(row.metaLeadId)).filter(Boolean);
   const existingMetaIds = new Set(
     metaIds.length
       ? (await Lead.find({ metaLeadId: { $in: metaIds } }).select("metaLeadId").lean()).map((l) => String(l.metaLeadId))
@@ -1149,7 +1145,7 @@ r.post("/import", auth, roles("ADMIN", "MANAGER", "BUSINESS"), validateBody(impo
 
   for (let i = 0; i < body.rows.length; i++) {
     const row = body.rows[i];
-    const phone = stripMetaPrefix(row.phone);
+    const phone = cleanMetaId(row.phone);
     const email = row.email && /\S+@\S+\.\S+/.test(row.email) ? row.email : "";
     const imported = buildImportedMeta(row);
     const metaLeadId = imported?.metaLeadId;

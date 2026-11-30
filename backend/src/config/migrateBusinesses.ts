@@ -7,6 +7,7 @@ import { exactRegex } from "../utils/regex";
 import { remapUnmappedLeads } from "../services/leadRemap.service";
 import { CITIES } from "./cities";
 import { matchProduct, productLabel } from "../utils/productMatch";
+import { cleanMetaId } from "../utils/metaId";
 
 export async function migrateBusinesses() {
   try {
@@ -143,6 +144,9 @@ export async function migrateBusinesses() {
     }
     if (productLeads) logger.info(`[migration] Backfilled interestedProduct on ${productLeads} leads`);
 
+    // Strip Meta export prefixes ("f:123" → "123") saved before ids were normalised.
+    await cleanPrefixedMetaIds();
+
     logger.info("[migration] Business hierarchy migration completed successfully.");
 
     // 4. Automatically remap any unmapped leads to matching business projects
@@ -150,4 +154,46 @@ export async function migrateBusinesses() {
   } catch (error) {
     logger.error("[migration] Error during business migration", { error });
   }
+}
+
+const PREFIXED_ID = /^\s*["']?[a-z_]+\s*[:=]/i;
+
+/** Idempotent: rewrites prefixed Meta ids on project sources and leads to bare ids. */
+async function cleanPrefixedMetaIds() {
+  let projects = 0;
+  const prefixedProjects = await BusinessProject.find({
+    $or: [{ "metaSources.formId": PREFIXED_ID }, { "metaSources.pageId": PREFIXED_ID }],
+  }).select("metaSources");
+  for (const project of prefixedProjects) {
+    project.metaSources.forEach((s: any) => {
+      if (s.formId) s.formId = cleanMetaId(s.formId);
+      if (s.pageId) s.pageId = cleanMetaId(s.pageId);
+    });
+    project.markModified("metaSources");
+    await project.save({ validateBeforeSave: false });
+    projects++;
+  }
+
+  let leads = 0;
+  const fields = ["metaLeadId", "meta.formId", "meta.pageId", "meta.adId", "meta.adSetId", "meta.campaignId"];
+  const cursor = Lead.find({ $or: fields.map((f) => ({ [f]: PREFIXED_ID })) })
+    .select(fields.join(" "))
+    .lean()
+    .cursor();
+  for await (const lead of cursor as any) {
+    const set: Record<string, string> = {};
+    for (const f of fields) {
+      const value = f.split(".").reduce((o: any, k) => o?.[k], lead);
+      if (typeof value === "string" && PREFIXED_ID.test(value)) set[f] = cleanMetaId(value);
+    }
+    if (!Object.keys(set).length) continue;
+    try {
+      await Lead.updateOne({ _id: lead._id }, { $set: set });
+      leads++;
+    } catch (error: any) {
+      // A bare metaLeadId may already exist (same lead received twice): leave this copy unchanged.
+      logger.warn("[migration] Could not clean Meta ids on lead", { leadId: String(lead._id), error: error?.message });
+    }
+  }
+  if (projects || leads) logger.info(`[migration] Cleaned prefixed Meta ids on ${projects} projects and ${leads} leads`);
 }

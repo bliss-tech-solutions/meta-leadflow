@@ -14,6 +14,7 @@ import { logger } from "../config/logger";
 import { emitLeadEvent } from "../sockets";
 import { normalizePhone, phoneTail } from "../utils/phone";
 import { escapeRegex } from "../utils/regex";
+import { cleanMetaId, cleanMetaIdOrUndefined, cleanMetaPhone, metaIdVariants } from "../utils/metaId";
 import { refreshLeadScore } from "../utils/scoring";
 
 /** Mask personal data before it reaches logs. */
@@ -141,7 +142,7 @@ function extractLeadgenId(payload: any): string | null {
       candidate !== null &&
       String(candidate).trim() !== ""
     ) {
-      return String(candidate).trim();
+      return cleanMetaId(candidate) || null;
     }
   }
 
@@ -277,7 +278,7 @@ export function normalizeMetaPayload(payload: any, metaLead: any = null, source 
 
     email: map.email ?? value?.email,
 
-    phone: map.phone_number ?? map.phone ?? value?.phone,
+    phone: cleanMetaPhone(map.phone_number ?? map.phone ?? value?.phone) || undefined,
 
     campaign: value?.campaign_name ?? map.campaign_name ?? payload?.campaign_name ?? payload?.campaign,
 
@@ -292,16 +293,16 @@ export function normalizeMetaPayload(payload: any, metaLead: any = null, source 
 
       rawPayload: metaLead ?? payload,
 
-      pageId: value?.page_id ?? payload?.page_id,
+      pageId: cleanMetaIdOrUndefined(value?.page_id ?? payload?.page_id),
       pageName: pageName,
 
-      adId: value?.ad_id ?? payload?.ad_id,
+      adId: cleanMetaIdOrUndefined(value?.ad_id ?? payload?.ad_id),
 
-      adSetId: value?.adgroup_id ?? value?.ad_set_id ?? payload?.ad_set_id ?? payload?.adset_id,
+      adSetId: cleanMetaIdOrUndefined(value?.adgroup_id ?? value?.ad_set_id ?? payload?.ad_set_id ?? payload?.adset_id),
 
-      campaignId: value?.campaign_id ?? payload?.campaign_id,
+      campaignId: cleanMetaIdOrUndefined(value?.campaign_id ?? payload?.campaign_id),
 
-      formId: value?.form_id ?? payload?.form_id,
+      formId: cleanMetaIdOrUndefined(value?.form_id ?? payload?.form_id),
       formName: formName,
 
       createdTime: parseSafeDate(rawCreatedTime),
@@ -338,7 +339,7 @@ export async function ingestMetaLead(
    * use that ID even when the webhook itself did not expose it.
    */
   if (!data.metaLeadId && metaLead?.id) {
-    data.metaLeadId = String(metaLead.id);
+    data.metaLeadId = cleanMetaId(metaLead.id);
   }
 
   if (!data.metaLeadId) {
@@ -369,15 +370,15 @@ export async function ingestMetaLead(
    */
   const cleanStr = (s?: any) => (s ? String(s).trim().toLowerCase() : "");
 
-  const leadFormId = data.meta?.formId ? String(data.meta.formId).trim() : "";
-  const leadPageId = data.meta?.pageId ? String(data.meta.pageId).trim() : "";
+  const leadFormId = cleanMetaId(data.meta?.formId);
+  const leadPageId = cleanMetaId(data.meta?.pageId);
   const leadFormName = (data.meta?.formName || data.formName) ? String(data.meta?.formName || data.formName).trim() : "";
   const leadPageName = data.meta?.pageName ? String(data.meta.pageName).trim() : "";
   const leadCampaign = data.campaign ? String(data.campaign).trim() : "";
 
   const orConditions: any[] = [];
-  if (leadFormId) orConditions.push({ formId: leadFormId });
-  if (leadPageId) orConditions.push({ pageId: leadPageId });
+  if (leadFormId) orConditions.push({ formId: { $in: metaIdVariants(leadFormId, "form") } });
+  if (leadPageId) orConditions.push({ pageId: { $in: metaIdVariants(leadPageId, "page") } });
   if (leadFormName) orConditions.push({ formName: { $regex: `^${escapeRegex(leadFormName)}$`, $options: "i" } });
   if (leadPageName) orConditions.push({ pageName: { $regex: `^${escapeRegex(leadPageName)}$`, $options: "i" } });
 
@@ -423,7 +424,7 @@ export async function ingestMetaLead(
     const prevLead = await Lead.findOne({
       businessProject: { $ne: null },
       $or: [
-        ...(leadFormId ? [{ "meta.formId": leadFormId }] : []),
+        ...(leadFormId ? [{ "meta.formId": { $in: metaIdVariants(leadFormId, "form") } }] : []),
         ...(leadFormName ? [{ formName: leadFormName }, { "meta.formName": leadFormName }] : []),
         ...(leadCampaign ? [{ campaign: leadCampaign }] : []),
       ],
@@ -439,8 +440,8 @@ export async function ingestMetaLead(
   if (project) {
     data.meta.businessId = String(project._id || project.id);
     const matchedSource = (project as any).metaSources?.find((m: any) =>
-      (leadFormId && m.formId === leadFormId) ||
-      (leadPageId && m.pageId === leadPageId) ||
+      (leadFormId && cleanMetaId(m.formId) === leadFormId) ||
+      (leadPageId && cleanMetaId(m.pageId) === leadPageId) ||
       (leadFormName && cleanStr(m.formName) === cleanStr(leadFormName)) ||
       (leadPageName && cleanStr(m.pageName) === cleanStr(leadPageName))
     );
