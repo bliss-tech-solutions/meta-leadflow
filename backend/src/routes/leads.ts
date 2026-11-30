@@ -21,6 +21,7 @@ import { emitLeadEvent } from "../sockets";
 import { validateBody, objectId, z } from "../middleware/validate";
 import { Types } from "mongoose";
 import { visibleLeadFilter, canAccessLead, leadScope } from "../utils/leadAccess";
+import { chooseRandomSalesperson } from "../services/leadDelivery.service";
 
 const r = Router();
 
@@ -948,7 +949,9 @@ async function allowedProjectIdsForCreate(req: any): Promise<string[] | "ALL"> {
 type ImportedMetaData = {
   metaLeadId?: string;
   formName?: string;
-  meta?: Record<string, unknown>;
+  meta?: Record<string, any>;
+  /** Original lead time (Meta created_time) — used as createdAt like webhook leads. */
+  createdAt?: Date;
 };
 
 async function createLeadFromInput(
@@ -969,7 +972,12 @@ async function createLeadFromInput(
   const project: any = projectId ? await BusinessProject.findById(projectId).select("_id business name").lean() : null;
   if (projectId && !project) throw Object.assign(new Error("Project not found"), { statusCode: 400 });
 
-  const phone = input.phone ? normalizePhone(input.phone) || input.phone : undefined;
+  const normalized = input.phone ? normalizePhone(input.phone) : null;
+  const phone = input.phone
+    ? normalized
+      ? opts.imported ? `+${normalized}` : normalized
+      : input.phone
+    : undefined;
   const duplicate = await findDuplicate({ phone, email: input.email || undefined, business: project?.business });
   if (duplicate && opts.skipDuplicates) return { lead: null, duplicate };
 
@@ -983,6 +991,20 @@ async function createLeadFromInput(
     assignee = input.assignedTo;
   }
 
+  // Imported leads are distributed like Meta / LeadSync leads (respects daily limits).
+  let autoAssigned = false;
+  if (!assignee && opts.imported && project?._id) {
+    const picked = await chooseRandomSalesperson(project._id).catch(() => null);
+    if (picked) {
+      assignee = String(picked._id);
+      autoAssigned = true;
+    }
+  }
+
+  const meta = opts.imported?.meta ? { ...opts.imported.meta } : undefined;
+  if (meta && project?._id) meta.businessId = String(project._id);
+  const createdAt = opts.imported?.createdAt && opts.imported.createdAt <= new Date() ? opts.imported.createdAt : undefined;
+
   const lead = await Lead.create({
     name: input.name,
     phone,
@@ -991,18 +1013,19 @@ async function createLeadFromInput(
     campaign: input.campaign || undefined,
     formName: opts.imported?.formName || undefined,
     metaLeadId: opts.imported?.metaLeadId || undefined,
-    meta: opts.imported?.meta,
+    meta,
     businessProject: project?._id,
     business: project?.business,
     assignedTo: assignee,
     assignedAt: assignee ? new Date() : undefined,
-    assignmentSource: assignee ? "MANUAL" : undefined,
+    assignmentSource: assignee ? (autoAssigned ? "AUTO" : "MANUAL") : undefined,
     deliveryStatus: "RELEASED",
     tags: input.tags,
     notes: input.notes || undefined,
     duplicateOf: duplicate?._id,
     createdBy: req.user.id,
-    score: 40,
+    score: opts.imported ? 50 : 40,
+    ...(createdAt ? { createdAt } : {}),
   });
 
   await logActivity({
@@ -1084,31 +1107,95 @@ function parseImportDate(value: string): Date | undefined {
   return Number.isNaN(d.getTime()) ? undefined : d;
 }
 
-/** Build the same `meta` shape the Meta webhook stores, so lead details and remapping work identically. */
-function buildImportedMeta(row: ImportRow): ImportedMetaData | undefined {
-  const hasMeta = row.metaLeadId || row.formId || row.formName || row.adId || row.campaignId || row.fieldData.length;
-  if (!hasMeta) return undefined;
+/** Mongo-safe object key (Meta question names may contain "$" at the start). */
+const safeKey = (k: string) => k.trim().replace(/^\$/, "_");
+
+/**
+ * Build the same lead shape the Meta / LeadSync webhook stores (meta.fieldData with contact
+ * fields first, meta.formData with the form answers and rawPayload in the
+ * entry[0].changes[0].value format), so imported leads display exactly like webhook leads.
+ */
+function buildImportedMeta(row: ImportRow, contact: { name: string; email: string; phone: string }): ImportedMetaData {
+  const metaLeadId = cleanMetaId(row.metaLeadId) || undefined;
+  const formId = cleanMetaId(row.formId) || undefined;
+  const pageId = cleanMetaId(row.pageId) || undefined;
+  const adId = cleanMetaId(row.adId) || undefined;
+  const adSetId = cleanMetaId(row.adSetId) || undefined;
+  const campaignId = cleanMetaId(row.campaignId) || undefined;
+  const createdTime = parseImportDate(row.createdTime);
+
+  const answers = row.fieldData.filter((f) => f.values.some(Boolean));
+  const formData: Record<string, string> = {};
+  for (const f of answers) formData[safeKey(f.name)] = f.values.filter(Boolean).join(", ");
+
   const fieldData = [
-    ...row.fieldData.filter((f) => f.values.some(Boolean)),
-    ...(row.platform ? [{ name: "platform", values: [row.platform] }] : []),
-    ...(row.adName ? [{ name: "ad_name", values: [row.adName] }] : []),
-    ...(row.adSetName ? [{ name: "adset_name", values: [row.adSetName] }] : []),
+    ...(contact.name ? [{ name: "full_name", values: [contact.name] }] : []),
+    ...(contact.email ? [{ name: "email", values: [contact.email] }] : []),
+    ...(contact.phone ? [{ name: "phone_number", values: [contact.phone] }] : []),
+    ...answers.map((f) => ({ name: f.name, values: f.values.filter(Boolean) })),
   ];
+
+  const value = {
+    leadgen_id: metaLeadId ?? null,
+    page_id: pageId ?? null,
+    page_name: row.pageName || null,
+    form_id: formId ?? null,
+    form_name: row.formName || null,
+    ad_id: adId ?? null,
+    created_time: row.createdTime || null,
+    name: contact.name || null,
+    email: contact.email || null,
+    phone: contact.phone || null,
+    field_data: fieldData,
+    form_data: formData,
+    raw_body: {
+      lead_id: metaLeadId ?? null,
+      form_id: formId ?? null,
+      form_name: row.formName || null,
+      page_id: pageId ?? null,
+      page_name: row.pageName || null,
+      created_time: row.createdTime || null,
+      platform: row.platform || null,
+      import_source: "CSV",
+      form_data: {
+        ad_id: adId ?? null,
+        ad_name: row.adName || null,
+        adset_id: adSetId ?? null,
+        adset_name: row.adSetName || null,
+        campaign_id: campaignId ?? null,
+        campaign_name: row.campaign || null,
+        is_organic: row.isOrganic || null,
+        created_time: row.createdTime || null,
+        email: contact.email || null,
+        form_id: formId ?? null,
+        form_name: row.formName || null,
+        full_name: contact.name || null,
+        leadgen_id: metaLeadId ?? null,
+        page_id: pageId ?? null,
+        page_name: row.pageName || null,
+        phone_number: contact.phone || null,
+        platform: row.platform || null,
+        ...formData,
+      },
+    },
+  };
+
   return {
-    metaLeadId: cleanMetaId(row.metaLeadId) || undefined,
+    metaLeadId,
     formName: row.formName || undefined,
+    createdAt: createdTime,
     meta: {
       fieldData,
-      formData: null,
-      rawPayload: { importedFromCsv: true, platform: row.platform || undefined, isOrganic: row.isOrganic === "true" },
-      pageId: cleanMetaId(row.pageId) || undefined,
+      formData,
+      rawPayload: { entry: [{ id: pageId ?? null, changes: [{ field: "leadgen", value }] }] },
+      pageId,
       pageName: row.pageName || undefined,
-      formId: cleanMetaId(row.formId) || undefined,
       formName: row.formName || undefined,
-      adId: cleanMetaId(row.adId) || undefined,
-      adSetId: cleanMetaId(row.adSetId) || undefined,
-      campaignId: cleanMetaId(row.campaignId) || undefined,
-      createdTime: parseImportDate(row.createdTime),
+      adId,
+      adSetId,
+      campaignId,
+      formId,
+      createdTime,
     },
   };
 }
@@ -1147,8 +1234,9 @@ r.post("/import", auth, roles("ADMIN", "MANAGER", "BUSINESS"), validateBody(impo
     const row = body.rows[i];
     const phone = cleanMetaId(row.phone);
     const email = row.email && /\S+@\S+\.\S+/.test(row.email) ? row.email : "";
-    const imported = buildImportedMeta(row);
-    const metaLeadId = imported?.metaLeadId;
+    const e164 = normalizePhone(phone);
+    const imported = buildImportedMeta(row, { name: row.name || "", email, phone: e164 ? `+${e164}` : phone });
+    const metaLeadId = imported.metaLeadId;
 
     if (metaLeadId && (existingMetaIds.has(metaLeadId) || seenMetaIds.has(metaLeadId))) {
       result.duplicates++;
