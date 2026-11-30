@@ -1,6 +1,19 @@
 import { Router } from "express";
 import { Types } from "mongoose";
-import PDFDocument from "pdfkit";
+// pdfkit is loaded lazily, only when a PDF is requested, so a PDF/font library problem can
+// never crash the whole API at boot (Vercel). It must be require()d: pdfkit's Node build is
+// CommonJS (pinned to 0.20.x, whose fontkit 2 is CommonJS too — 0.21 pulls ESM-only fontkit 3
+// which Vercel cannot require), and import() would resolve to the browser build without fonts.
+type PdfKitCtor = typeof import("pdfkit");
+let pdfkit: PdfKitCtor | null = null;
+function loadPdfKit(): PdfKitCtor {
+  if (!pdfkit) {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const m = require("pdfkit");
+    pdfkit = (m?.default ?? m) as PdfKitCtor;
+  }
+  return pdfkit;
+}
 import { auth, roles } from "../middleware/auth";
 import { Lead } from "../models/Lead";
 import { parsePrice } from "../utils/price";
@@ -52,6 +65,13 @@ r.get("/leads.pdf", ...adminOnly, async (req, res) => {
 
   const role = req.user!.role;
   const now = new Date();
+
+  let PDFDocument: PdfKitCtor;
+  try {
+    PDFDocument = loadPdfKit();
+  } catch (error: any) {
+    return res.status(500).json({ message: "PDF export is not available on this server", error: error?.message });
+  }
 
   res.setHeader("Content-Type", "application/pdf");
   res.setHeader("Content-Disposition", `attachment; filename="leads-${now.toISOString().slice(0, 10)}.pdf"`);

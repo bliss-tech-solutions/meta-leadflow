@@ -18,14 +18,14 @@
       "distribution": "internal",
       "channel": "partner-preview",
       "android": { "buildType": "apk" },
-      "env": { "EXPO_PUBLIC_API_URL": "https://leadflow-crm-lo0w.onrender.com/api" }
+      "env": { "EXPO_PUBLIC_API_URL": "https://meta-leadflow-backend.vercel.app/api" }
     },
     "partner-production": {
       "extends": "partner-base",
       "autoIncrement": true,
       "channel": "partner-production",
       "android": { "buildType": "apk" },
-      "env": { "EXPO_PUBLIC_API_URL": "https://leadflow-crm-lo0w.onrender.com/api" }
+      "env": { "EXPO_PUBLIC_API_URL": "https://meta-leadflow-backend.vercel.app/api" }
     },
     "partner-store": {
       "extends": "partner-production",
@@ -38,14 +38,14 @@
       "distribution": "internal",
       "channel": "admin-preview",
       "android": { "buildType": "apk" },
-      "env": { "EXPO_PUBLIC_API_URL": "https://leadflow-crm-lo0w.onrender.com/api" }
+      "env": { "EXPO_PUBLIC_API_URL": "https://meta-leadflow-backend.vercel.app/api" }
     },
     "admin-production": {
       "extends": "admin-base",
       "autoIncrement": true,
       "channel": "admin-production",
       "android": { "buildType": "apk" },
-      "env": { "EXPO_PUBLIC_API_URL": "https://leadflow-crm-lo0w.onrender.com/api" }
+      "env": { "EXPO_PUBLIC_API_URL": "https://meta-leadflow-backend.vercel.app/api" }
     },
     "admin-store": {
       "extends": "admin-production",
