@@ -37,9 +37,18 @@ async function sessionView(businessId: string) {
     WhatsAppMessage.countDocuments({ business: businessId, status: { $in: ["QUEUED", "SENDING"] } }),
   ]);
   const live = whatsappManager.getLiveStatus(businessId);
+  // Never report a pairing state that has no live socket behind it: clients poll fast
+  // while QR/CONNECTING, so a stale database status made them poll forever.
+  let status: string = live?.status || session?.status || "DISCONNECTED";
+  if (!live) {
+    if (whatsappManager.isStarting(businessId)) status = "CONNECTING";
+    else if (session?.status === "CONNECTED" || session?.status === "CONNECTING") {
+      status = whatsappManager.resumeIfPaired(businessId, Boolean(session?.phone)) ? "CONNECTING" : "DISCONNECTED";
+    } else if (session?.status === "QR") status = "DISCONNECTED";
+  }
   return {
     enabled: env.WA_ENABLED,
-    status: live?.status || (session?.status === "CONNECTED" ? "CONNECTING" : session?.status) || "DISCONNECTED",
+    status,
     qr: live?.qr,
     phone: session?.phone,
     displayName: session?.displayName,
@@ -77,6 +86,8 @@ r.post("/connect", auth, roles("BUSINESS"), async (req, res) => {
   if (!env.WA_ENABLED) return res.status(503).json({ message: "WhatsApp integration is disabled on this server" });
   try {
     await whatsappManager.start(businessId, { userId: req.user!.id });
+    // Return the QR in this response instead of making the client poll for it.
+    await whatsappManager.waitForPairingState(businessId);
     res.json(await sessionView(businessId));
   } catch (error: any) {
     res.status(500).json({ message: error?.message || "Could not start WhatsApp session" });

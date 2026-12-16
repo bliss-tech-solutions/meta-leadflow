@@ -138,15 +138,21 @@ export default function WhatsAppPage() {
     };
   }, [loadStatus, loadOutbox]);
 
-  // Fallback polling while pairing (in case the socket is reconnecting)
+  // Fallback polling while pairing. QR codes and status changes arrive over the socket,
+  // so only poll often when it is down, and stop once the QR has expired (~2 min).
+  const pairing = st?.status === "QR" || st?.status === "CONNECTING";
   useEffect(() => {
-    if (st?.status !== "QR" && st?.status !== "CONNECTING") return;
+    if (!pairing) return;
+    const started = Date.now();
+    let tick = 0;
     const t = window.setInterval(() => {
+      tick += 1;
       setQrAge((a) => a + 3);
-      void loadStatus();
+      if (Date.now() - started > 180_000) return;
+      if (!socket.connected || tick % 5 === 0) void loadStatus();
     }, 3000);
     return () => window.clearInterval(t);
-  }, [st?.status, loadStatus]);
+  }, [pairing, loadStatus]);
 
   async function act(path: string, confirmText?: string) {
     if (confirmText && !window.confirm(confirmText)) return;

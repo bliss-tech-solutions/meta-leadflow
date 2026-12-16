@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
 import { Alert, Image, Pressable, Switch, Text, View } from "react-native";
 import { useLocalSearchParams } from "expo-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -72,13 +72,22 @@ export default function WhatsAppScreen({ businessId: propBusinessId }: { busines
   const [saving, setSaving] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [liveQr, setLiveQr] = useState<string | null>(null);
+  const pairingSince = useRef(0);
 
   const status = useQuery({
     queryKey: ["wa-status", businessId],
     queryFn: () => get<any>("/whatsapp/status", scope),
+    // QR codes and status changes arrive over the socket; poll only while pairing,
+    // fast when the socket is down, and give up once the QR has expired (~2 min).
     refetchInterval: (q) => {
       const st = q.state.data?.status;
-      return st === "QR" || st === "CONNECTING" ? 3000 : 25_000;
+      if (st !== "QR" && st !== "CONNECTING") {
+        pairingSince.current = 0;
+        return false;
+      }
+      if (!pairingSince.current) pairingSince.current = Date.now();
+      if (Date.now() - pairingSince.current > 180_000) return false;
+      return getSocket()?.connected ? 15_000 : 4_000;
     },
   });
 
@@ -113,7 +122,10 @@ export default function WhatsAppScreen({ businessId: propBusinessId }: { busines
 
     const onQr = (p: any) => {
       if (p?.qr) setLiveQr(p.qr);
-      qc.invalidateQueries({ queryKey: ["wa-status", businessId] });
+      // The QR itself comes with the event; refetch only to flip the screen into QR mode.
+      if (qc.getQueryData<any>(["wa-status", businessId])?.status !== "QR") {
+        qc.invalidateQueries({ queryKey: ["wa-status", businessId] });
+      }
     };
 
     const onStatus = () => {
@@ -150,8 +162,8 @@ export default function WhatsAppScreen({ businessId: propBusinessId }: { busines
     try {
       const res = await post<any>("/whatsapp/connect");
       if (res?.qr) setLiveQr(res.qr);
+      if (res?.status) qc.setQueryData(["wa-status", businessId], (old: any) => ({ ...(old || {}), ...res }));
       toast.info("WhatsApp Started", "Scan the QR code with WhatsApp on your phone.");
-      refreshAll();
     } catch (e: any) {
       toast.error("Could not start session", e?.message);
     } finally {

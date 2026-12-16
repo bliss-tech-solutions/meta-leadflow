@@ -31,6 +31,12 @@ class WhatsAppSessionManager {
   private sessions = new Map<string, LiveSession>();
   private starting = new Map<string, Promise<void>>();
   private reconnectAttempts = new Map<string, number>();
+  /** Businesses with a reconnect timer pending (no live socket for a moment, but not disconnected). */
+  private reconnecting = new Set<string>();
+  /** Last time a status check tried to resume a paired session, per business (cooldown). */
+  private resumeAttempts = new Map<string, number>();
+  /** WhatsApp Web version, cached so Connect doesn't wait on GitHub every click. */
+  private cachedVersion: { version?: [number, number, number]; at: number } | null = null;
   private baileys: Promise<BaileysModule> | null = null;
   private io: any = null;
   private silentLogger = pino({ level: "silent" });
@@ -72,6 +78,57 @@ class WhatsAppSessionManager {
     return live ? { status: live.status, qr: live.status === "QR" ? live.qr : undefined } : null;
   }
 
+  /** A session is being opened, or a reconnect is scheduled. */
+  isStarting(businessId: string) {
+    return this.starting.has(businessId) || this.reconnecting.has(businessId);
+  }
+
+  /**
+   * The database says this business was connected, but this server has no live socket
+   * (restart, crash, failed restore). Resume it in the background once a minute at most.
+   * Returns true when a resume is under way.
+   */
+  resumeIfPaired(businessId: string, paired: boolean) {
+    const serverless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.NETLIFY);
+    if (!env.WA_ENABLED || serverless || !paired) return false;
+    if (this.sessions.has(businessId) || this.isStarting(businessId)) return true;
+    const last = this.resumeAttempts.get(businessId) || 0;
+    if (Date.now() - last < 60_000) return false;
+    this.resumeAttempts.set(businessId, Date.now());
+    this.start(businessId).catch(async (error) => {
+      logger.error("[whatsapp] resume failed", { businessId, error: error?.message });
+      await this.setStatus(businessId, "DISCONNECTED", { lastError: "Could not restore the WhatsApp session. Click Connect to try again." }).catch(() => {});
+    });
+    return true;
+  }
+
+  /** After Connect: wait briefly for the first QR (or an instant reconnect) so the caller gets it in the response. */
+  async waitForPairingState(businessId: string, timeoutMs = 12_000) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const live = this.sessions.get(businessId);
+      if (!live && !this.starting.has(businessId)) return;
+      if (live && (live.status === "CONNECTED" || (live.status === "QR" && live.qr))) return;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }
+
+  private async latestVersion(baileys: BaileysModule) {
+    const SIX_HOURS = 6 * 60 * 60_000;
+    if (this.cachedVersion && Date.now() - this.cachedVersion.at < SIX_HOURS) return this.cachedVersion.version;
+    try {
+      const res = await Promise.race([
+        baileys.fetchLatestBaileysVersion({ signal: AbortSignal.timeout(4_000) } as any),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error("version lookup timed out")), 4_500)),
+      ]);
+      this.cachedVersion = { version: res.version as [number, number, number], at: Date.now() };
+    } catch {
+      // Fall back to Baileys' bundled version; retry the lookup in 10 minutes.
+      this.cachedVersion = { version: this.cachedVersion?.version, at: Date.now() - SIX_HOURS + 10 * 60_000 };
+    }
+    return this.cachedVersion.version;
+  }
+
   isConnected(businessId: string) {
     return this.sessions.get(businessId)?.status === "CONNECTED";
   }
@@ -99,12 +156,7 @@ class WhatsAppSessionManager {
 
     const { state, saveCreds, clear } = await useMongoAuthState(businessId, baileys);
 
-    let version: [number, number, number] | undefined;
-    try {
-      version = (await baileys.fetchLatestBaileysVersion()).version as [number, number, number];
-    } catch {
-      version = undefined;
-    }
+    const version = await this.latestVersion(baileys);
 
     const sock: WASocket = makeWASocket({
       version,
@@ -202,7 +254,9 @@ class WhatsAppSessionManager {
         }
         const delay = code === DisconnectReason.restartRequired ? 500 : Math.min(60_000, 2_000 * 2 ** (attempt - 1));
         await this.setStatus(businessId, "CONNECTING");
+        this.reconnecting.add(businessId);
         setTimeout(() => {
+          this.reconnecting.delete(businessId);
           this.start(businessId).catch((error) =>
             logger.error("[whatsapp] reconnect failed", { businessId, error: error?.message }),
           );
