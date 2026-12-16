@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { AppState } from "react-native";
+import { router } from "expo-router";
 import { io, type Socket } from "socket.io-client";
 import { SOCKET_URL } from "../config";
 import { refreshSession, tokenStore } from "../api/client";
@@ -16,16 +17,21 @@ export function getSocket() {
 /** Which cached queries each realtime event makes stale. */
 const INVALIDATE: Record<string, string[][]> = {
   new_lead: [["leads"], ["board"], ["my-day"], ["stats"]],
-  lead_updated: [["leads"], ["lead"], ["board"], ["my-day"]],
-  leads_assigned: [["leads"], ["board"], ["my-day"]],
+  lead_updated: [["leads"], ["lead"], ["board"], ["my-day"], ["stats"]],
+  leads_assigned: [["leads"], ["board"], ["my-day"], ["stats"]],
   call_logged: [["lead"], ["my-day"]],
   followup_updated: [["lead"], ["followups"], ["calendar"], ["my-day"]],
   followup_reminder: [["followups"], ["my-day"]],
   whatsapp_message: [["wa-messages"], ["wa-outbox"], ["wa-status"]],
   whatsapp_status: [["wa-status"]],
-  sla_warning: [["my-day"]],
   notification: [["notifications"]],
 };
+
+function syncLiveQueries() {
+  [["leads"], ["board"], ["my-day"], ["stats"], ["notifications"]].forEach((queryKey) =>
+    queryClient.invalidateQueries({ queryKey }),
+  );
+}
 
 /**
  * Keep one authenticated Socket.IO connection while signed in and the app is in
@@ -39,12 +45,19 @@ export function useRealtime() {
     if (status !== "signedIn") return;
 
     const s = io(SOCKET_URL, {
-      transports: ["websocket"],
+      transports: ["websocket", "polling"],
       reconnection: true,
-      reconnectionDelayMax: 10_000,
+      reconnectionAttempts: Infinity,
+      reconnectionDelay: 500,
+      reconnectionDelayMax: 5_000,
+      timeout: 60_000,
       auth: (cb) => cb({ token: tokenStore.access }),
     });
     socket = s;
+
+    s.on("connect", () => {
+      syncLiveQueries();
+    });
 
     s.on("connect_error", async (err) => {
       // Access tokens are short-lived: refresh and let socket.io retry with the new one.
@@ -58,11 +71,25 @@ export function useRealtime() {
       s.on(event, () => keys.forEach((queryKey) => queryClient.invalidateQueries({ queryKey })));
     }
     // Every notification-producing event also refreshes the bell.
-    ["new_lead", "followup_reminder", "sla_warning", "notification", "leads_assigned"].forEach((e) =>
+    ["new_lead", "followup_reminder", "notification", "leads_assigned"].forEach((e) =>
       s.on(e, () => queryClient.invalidateQueries({ queryKey: ["notifications"] })),
     );
 
-    s.on("sla_warning", (p: any) => toast.warn("Lead waiting for first contact", `${p?.name || "A lead"} · ${p?.minutes ?? ""} min`));
+    s.on("new_lead", (p: any) => {
+      const lead = p?.lead;
+      if (!lead?._id) return;
+      toast.info(
+        "New lead received",
+        `${lead.name || "Lead"}${lead.phone ? ` · ${lead.phone}` : ""}`,
+        () => router.push(`/leads/${lead._id}`),
+      );
+    });
+    s.on("leads_assigned", (p: any) => {
+      const count = Number(p?.count || 0);
+      if (count > 0) {
+        toast.info("Leads assigned", `${count} lead${count === 1 ? " was" : "s were"} assigned.`);
+      }
+    });
     s.on("whatsapp_message", (p: any) => {
       if (p?.status === "FAILED") toast.error("WhatsApp message failed", p?.error || "Open the lead for details");
     });
@@ -71,7 +98,10 @@ export function useRealtime() {
     });
 
     const sub = AppState.addEventListener("change", (st) => {
-      if (st === "active" && !s.connected) s.connect();
+      if (st === "active") {
+        if (!s.connected) s.connect();
+        syncLiveQueries();
+      }
       if (st === "background") s.disconnect();
     });
 

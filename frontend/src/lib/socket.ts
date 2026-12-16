@@ -12,7 +12,7 @@ export const socket = io(
     reconnectionAttempts: Infinity,
     reconnectionDelay: 500,
     reconnectionDelayMax: 3000,
-    timeout: 10000,
+    timeout: 60_000,
     auth: (callback) => {
       callback({
         token:

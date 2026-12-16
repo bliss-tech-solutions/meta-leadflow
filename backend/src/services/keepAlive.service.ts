@@ -1,7 +1,11 @@
 import { logger } from "../config/logger";
 import { env } from "../config/env";
 
-const KEEP_ALIVE_INTERVAL_MS = 9 * 60 * 1000; // 9 minutes
+const rawMinutes = Number(process.env.KEEP_ALIVE_INTERVAL_MINUTES || 5);
+const KEEP_ALIVE_INTERVAL_MINUTES = Number.isFinite(rawMinutes)
+  ? Math.min(14, Math.max(1, rawMinutes))
+  : 5;
+const KEEP_ALIVE_INTERVAL_MS = KEEP_ALIVE_INTERVAL_MINUTES * 60 * 1000; // Default 5 min (Render sleeps after 15 min idle)
 
 /**
  * Resolve the public or local health check URL.
@@ -77,15 +81,21 @@ export async function pingHealthCheck(): Promise<boolean> {
 }
 
 /**
- * Start the recurring 9-minute background keep-alive worker.
+ * Start the recurring background keep-alive worker (default every 5 minutes)
+ * so Render free-tier web services stay awake for realtime Socket.IO and webhooks.
  */
 export function startKeepAliveService(): NodeJS.Timeout {
-  logger.info("Starting keep-alive service (every 9 minutes to prevent cold starts)", {
+  logger.info("Starting keep-alive service to prevent Render cold sleep", {
     targetUrl: getHealthCheckUrl(),
-    intervalMinutes: 9,
+    intervalMinutes: KEEP_ALIVE_INTERVAL_MINUTES,
   });
 
-  // Run the keep-alive ping on every 9-minute interval
+  // Quick verification ping 30s after startup, then every KEEP_ALIVE_INTERVAL_MINUTES.
+  const warmup = setTimeout(() => {
+    void pingHealthCheck();
+  }, 30_000);
+  warmup.unref?.();
+
   const timer = setInterval(() => {
     void pingHealthCheck();
   }, KEEP_ALIVE_INTERVAL_MS);

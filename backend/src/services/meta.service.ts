@@ -216,7 +216,7 @@ export async function fetchMetaLeadDetails(
 
   logger.info("[meta] fetching lead details", { leadgenId, pageId, graphVersion });
 
-  const response = await fetch(url);
+  const response = await fetch(url, { signal: AbortSignal.timeout(30_000) });
 
   const responseText = await response.text();
 

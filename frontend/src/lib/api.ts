@@ -3,6 +3,22 @@ import { logout } from "./auth";
 export const API =
   process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000/api";
 
+// Allow backend API invocations up to 60s (plus 5s network headroom).
+const API_TIMEOUT_MS = 65_000;
+
+async function fetchWithTimeout(url: string, options: RequestInit = {}) {
+  if (options.signal) {
+    return fetch(url, options);
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), API_TIMEOUT_MS);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function api(path: string, options: RequestInit = {}) {
   const token =
     typeof window !== "undefined"
@@ -18,12 +34,15 @@ export async function api(path: string, options: RequestInit = {}) {
 
   let res: Response;
   try {
-    res = await fetch(`${API}${path}`, {
+    res = await fetchWithTimeout(`${API}${path}`, {
       ...options,
       headers,
       cache: "no-store",
     });
-  } catch {
+  } catch (err: any) {
+    if (err?.name === "AbortError") {
+      throw new Error("The server took too long to respond. Please try again.");
+    }
     throw new Error("Unable to reach CRM API. Check the backend URL and network connection.");
   }
 
@@ -68,12 +87,15 @@ export async function downloadFile(path: string, fallbackFilename: string) {
 
   let res: Response;
   try {
-    res = await fetch(`${API}${path}`, {
+    res = await fetchWithTimeout(`${API}${path}`, {
       method: "GET",
       headers,
       cache: "no-store",
     });
-  } catch {
+  } catch (err: any) {
+    if (err?.name === "AbortError") {
+      throw new Error("The server took too long to respond. Please try again.");
+    }
     throw new Error("Unable to reach CRM API. Check the backend URL and network connection.");
   }
 

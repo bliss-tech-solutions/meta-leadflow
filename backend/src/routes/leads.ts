@@ -14,7 +14,7 @@ import { Note } from "../models/Note";
 import { SavedView } from "../models/SavedView";
 import { escapeRegex } from "../utils/regex";
 import { getBusinessOwnerProjectIds, salesBelongsToProject } from "../utils/tenant";
-import { refreshLeadScore } from "../utils/scoring";
+import { computeLeadScore, refreshLeadScore } from "../utils/scoring";
 import { normalizePhone, phoneTail } from "../utils/phone";
 import { matchProduct, productLabel } from "../utils/productMatch";
 import { cleanMetaId } from "../utils/metaId";
@@ -190,7 +190,8 @@ r.get("/", auth, async (req, res) => {
       })
       .sort(sortSpec)
       .skip((p - 1) * l)
-      .limit(l),
+      .limit(l)
+      .lean(),
     Lead.countDocuments(q),
   ]);
 
@@ -1227,6 +1228,14 @@ r.post("/import", auth, roles("ADMIN"), validateBody(importSchema), async (req, 
     if (result.errors.length < 50) result.errors.push({ row: body.rowOffset + index + 2, message });
   };
 
+  // Preload project once for the whole chunk instead of querying per row.
+  const project: any = body.businessProject
+    ? await BusinessProject.findById(body.businessProject).select("_id business name city products").lean()
+    : null;
+  if (body.businessProject && !project) {
+    return res.status(400).json({ message: "Project not found" });
+  }
+
   // Meta lead ids are unique: skip leads already received via webhook or a previous import.
   const metaIds = body.rows.map((row) => cleanMetaId(row.metaLeadId)).filter(Boolean);
   const existingMetaIds = new Set(
@@ -1234,15 +1243,56 @@ r.post("/import", auth, roles("ADMIN"), validateBody(importSchema), async (req, 
       ? (await Lead.find({ metaLeadId: { $in: metaIds } }).select("metaLeadId").lean()).map((l) => String(l.metaLeadId))
       : [],
   );
+
+  // Preload potential phone/email duplicates across the chunk in batched queries (avoids N sequential queries).
+  const tails = new Set<string>();
+  const emails = new Set<string>();
+  for (const row of body.rows) {
+    const phone = cleanMetaId(row.phone);
+    const tail = phoneTail(phone);
+    if (tail) tails.add(tail);
+    const email = row.email && /\S+@\S+\.\S+/.test(row.email) ? row.email.trim().toLowerCase() : "";
+    if (email) emails.add(email);
+  }
+
+  const dupOrClauses: any[] = [
+    ...Array.from(tails).map((t) => ({ phone: { $regex: `${t}$` } })),
+    ...Array.from(emails).map((e) => ({ email: { $regex: `^${escapeRegex(e)}$`, $options: "i" } })),
+  ];
+  const dupByTail = new Map<string, { _id: Types.ObjectId }>();
+  const dupByEmail = new Map<string, { _id: Types.ObjectId }>();
+
+  const DUP_QUERY_BATCH = 100;
+  for (let i = 0; i < dupOrClauses.length; i += DUP_QUERY_BATCH) {
+    const q: any = { $or: dupOrClauses.slice(i, i + DUP_QUERY_BATCH) };
+    if (project?.business) q.business = project.business;
+    const matches = await Lead.find(q).sort({ createdAt: 1 }).select("_id phone email").lean();
+    for (const m of matches) {
+      const mTail = phoneTail(m.phone);
+      if (mTail && !dupByTail.has(mTail)) dupByTail.set(mTail, { _id: m._id as Types.ObjectId });
+      const mEmail = m.email ? String(m.email).trim().toLowerCase() : "";
+      if (mEmail && !dupByEmail.has(mEmail)) dupByEmail.set(mEmail, { _id: m._id as Types.ObjectId });
+    }
+  }
+
   const seenMetaIds = new Set<string>();
-  const unmappedCreated: Types.ObjectId[] = [];
+  const pendingSaves: {
+    index: number;
+    lead: InstanceType<typeof Lead>;
+    createdAt?: Date;
+    metaLeadId?: string;
+    notes?: string;
+    duplicate: boolean;
+  }[] = [];
+  const now = new Date();
 
   for (let i = 0; i < body.rows.length; i++) {
     const row = body.rows[i];
-    const phone = cleanMetaId(row.phone);
-    const email = row.email && /\S+@\S+\.\S+/.test(row.email) ? row.email : "";
-    const e164 = normalizePhone(phone);
-    const imported = buildImportedMeta(row, { name: row.name || "", email, phone: e164 ? `+${e164}` : phone });
+    const phoneRaw = cleanMetaId(row.phone);
+    const email = row.email && /\S+@\S+\.\S+/.test(row.email) ? row.email.trim().toLowerCase() : "";
+    const e164 = normalizePhone(phoneRaw);
+    const storedPhone = phoneRaw ? (e164 ? `+${e164}` : phoneRaw) : undefined;
+    const imported = buildImportedMeta(row, { name: row.name || "", email, phone: storedPhone || "" });
     const metaLeadId = imported.metaLeadId;
 
     if (metaLeadId && (existingMetaIds.has(metaLeadId) || seenMetaIds.has(metaLeadId))) {
@@ -1251,36 +1301,125 @@ r.post("/import", auth, roles("ADMIN"), validateBody(importSchema), async (req, 
     }
 
     const parsed = leadInputSchema.safeParse({
-      name: row.name || phone || email,
-      phone,
+      name: row.name || phoneRaw || email,
+      phone: phoneRaw,
       email,
       campaign: row.campaign,
       notes: row.notes,
       businessProject: body.businessProject,
       source: "IMPORT",
     });
-    if (!parsed.success || (!phone && !email)) {
+    if (!parsed.success || (!phoneRaw && !email)) {
       result.failed++;
       pushError(i, parsed.success ? "Missing phone and email" : parsed.error.issues[0]?.message || "Invalid row");
       continue;
     }
-    try {
-      const out = await createLeadFromInput(req, parsed.data, { skipDuplicates: body.skipDuplicates, imported });
-      if (metaLeadId) seenMetaIds.add(metaLeadId);
-      if (!out.lead) result.duplicates++;
-      else {
-        result.created++;
-        if (!out.lead.businessProject) unmappedCreated.push(out.lead._id as Types.ObjectId);
-      }
-    } catch (error: any) {
-      result.failed++;
-      pushError(i, error?.code === 11000 ? "Lead already exists (same Meta lead id)" : error.message);
+
+    const tail = phoneTail(storedPhone);
+    const duplicate = (tail && dupByTail.get(tail)) || (email && dupByEmail.get(email)) || null;
+    if (duplicate && body.skipDuplicates) {
+      result.duplicates++;
+      continue;
     }
+
+    const meta = imported.meta ? { ...imported.meta } : undefined;
+    if (meta && project?._id) meta.businessId = String(project._id);
+    const createdAt = imported.createdAt && imported.createdAt <= now ? imported.createdAt : undefined;
+
+    let interestedProduct: string | undefined;
+    if (Array.isArray(project?.products) && project.products.length) {
+      const matched = matchProduct((meta?.fieldData as any[]) || [], project.products);
+      interestedProduct = matched || productLabel(project.products[0].type, project.products[0].customType);
+    }
+
+    const score = computeLeadScore({
+      status: "NEW",
+      email: email || null,
+      phone: storedPhone || null,
+      fieldCount: Array.isArray(meta?.fieldData) ? meta.fieldData.length : 0,
+      ageHours: createdAt ? (now.getTime() - createdAt.getTime()) / 3_600_000 : 0,
+    });
+
+    const leadId = new Types.ObjectId();
+    const lead = new Lead({
+      _id: leadId,
+      name: parsed.data.name,
+      phone: storedPhone,
+      email: email || undefined,
+      source: "IMPORT",
+      campaign: parsed.data.campaign || undefined,
+      formName: imported.formName || undefined,
+      metaLeadId: metaLeadId || undefined,
+      meta,
+      businessProject: project?._id,
+      business: project?.business,
+      deliveryStatus: "RELEASED",
+      tags: parsed.data.tags,
+      notes: parsed.data.notes || undefined,
+      duplicateOf: duplicate?._id,
+      createdBy: req.user!.id,
+      score,
+      ...(interestedProduct ? { interestedProduct } : {}),
+      ...(project?.city ? { city: project.city } : {}),
+      ...(createdAt ? { createdAt, updatedAt: createdAt } : {}),
+    });
+
+    if (metaLeadId) seenMetaIds.add(metaLeadId);
+    if (tail && !dupByTail.has(tail)) dupByTail.set(tail, { _id: leadId });
+    if (email && !dupByEmail.has(email)) dupByEmail.set(email, { _id: leadId });
+
+    pendingSaves.push({
+      index: i,
+      lead,
+      createdAt,
+      metaLeadId,
+      notes: parsed.data.notes,
+      duplicate: Boolean(duplicate),
+    });
+  }
+
+  // Save leads in bounded concurrent batches, then bulk-insert activities and notes.
+  const SAVE_BATCH = 25;
+  const unmappedCreated: Types.ObjectId[] = [];
+  const activitiesToInsert: any[] = [];
+  const notesToInsert: any[] = [];
+
+  for (let i = 0; i < pendingSaves.length; i += SAVE_BATCH) {
+    const slice = pendingSaves.slice(i, i + SAVE_BATCH);
+    await Promise.all(
+      slice.map(async (item) => {
+        try {
+          await item.lead.save(item.createdAt ? { timestamps: false } : undefined);
+          result.created++;
+          if (!item.lead.businessProject) unmappedCreated.push(item.lead._id as Types.ObjectId);
+          activitiesToInsert.push({
+            lead: item.lead._id,
+            actor: req.user!.id,
+            type: "LEAD_CREATED",
+            title: "Lead imported",
+            description: `import lead${project ? ` · ${project.name}` : ""}${item.duplicate ? " · possible duplicate" : ""}`,
+          });
+          if (item.notes) {
+            notesToInsert.push({ lead: item.lead._id, author: req.user!.id, body: item.notes });
+          }
+        } catch (error: any) {
+          result.failed++;
+          pushError(item.index, error?.code === 11000 ? "Lead already exists (same Meta lead id)" : error.message);
+        }
+      }),
+    );
+  }
+
+  if (activitiesToInsert.length) {
+    await Activity.insertMany(activitiesToInsert, { ordered: false }).catch(() => {});
+  }
+  if (notesToInsert.length) {
+    await Note.insertMany(notesToInsert, { ordered: false }).catch(() => {});
   }
 
   // Link leads imported without a project to a matching project (form id / form name / campaign).
   if (unmappedCreated.length) {
-    await remapUnmappedLeads();
+    await remapUnmappedLeads(req.app.get("io"), { silent: true });
     result.unmapped = await Lead.countDocuments({
       _id: { $in: unmappedCreated },
       $or: [{ businessProject: { $exists: false } }, { businessProject: null }],
@@ -1373,12 +1512,14 @@ r.post("/bulk", auth, validateBody(bulkSchema), async (req, res) => {
     if (!["ADMIN", "MANAGER", "BUSINESS"].includes(req.user!.role)) return res.status(403).json({ message: "Forbidden" });
     const user = await User.findOne({ _id: body.userId, role: "SALES", isActive: true }).select("_id name");
     if (!user) return res.status(404).json({ message: "Active salesperson not found" });
+    const businessIds = new Set<string>();
     for (const lead of leads) {
       if (!(await salesBelongsToProject(user.id, lead.businessProject))) continue;
       lead.assignedTo = user._id as any;
       lead.assignedAt = new Date();
       lead.assignmentSource = "MANUAL";
       await lead.save();
+      if ((lead as any).business) businessIds.add(String((lead as any).business));
       await logActivity({
         lead: lead.id,
         actor: req.user!.id,
@@ -1398,6 +1539,9 @@ r.post("/bulk", auth, validateBody(bulkSchema), async (req, res) => {
         entityId: user.id,
       });
       io?.to(`user:${user.id}`).emit("leads_assigned", { count: updated });
+      for (const bId of businessIds) {
+        io?.to(`business:${bId}`).emit("leads_assigned", { count: updated });
+      }
     }
   } else if (body.action === "tag") {
     if (!body.tag) return res.status(400).json({ message: "Tag is required" });
@@ -1504,8 +1648,8 @@ r.delete("/:id/notes/:noteId", auth, async (req, res) => {
  * POST /api/leads/remap
  * Admin manually triggers remapping of all unmapped leads to matching business projects.
  */
-r.post("/remap", auth, roles("ADMIN"), async (_req, res) => {
-  const result = await remapUnmappedLeads();
+r.post("/remap", auth, roles("ADMIN"), async (req, res) => {
+  const result = await remapUnmappedLeads(req.app.get("io"));
   res.json({
     success: true,
     remappedCount: result.remappedCount,

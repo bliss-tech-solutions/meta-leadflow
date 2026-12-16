@@ -19,7 +19,6 @@ const PREFS: { key: string; label: string; hint: string }[] = [
   { key: "newLead", label: "New leads", hint: "A lead is assigned or released to you" },
   { key: "assignment", label: "Assignments", hint: "Leads moved to you by a manager" },
   { key: "followup", label: "Follow-up reminders", hint: "24 hours and 15 minutes before" },
-  { key: "sla", label: "SLA alerts", hint: "Leads waiting too long for first contact" },
   { key: "mention", label: "Mentions", hint: "Someone @mentions you in a note" },
   { key: "whatsapp", label: "WhatsApp", hint: "Failed sends and connection changes" },
   { key: "activity", label: "Team activity", hint: "Every call your team logs (busy!)" },

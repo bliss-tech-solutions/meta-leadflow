@@ -1,0 +1,30 @@
+services:
+  - type: web
+    name: leadflow-crm-api
+    runtime: node
+    rootDir: backend
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: KEEP_ALIVE_INTERVAL_MINUTES
+        value: "5"
+      - key: MONGO_URI
+        sync: false
+      - key: MONGO_DB_NAME
+        value: leadflow_crm
+      - key: JWT_SECRET
+        generateValue: true
+      - key: FRONTEND_URL
+        sync: false
+      - key: META_VERIFY_TOKEN
+        sync: false
+      - key: META_APP_SECRET
+        sync: false
+      - key: META_ACCESS_TOKEN
+        sync: false
+      - key: WA_ENABLED
+        value: "false"

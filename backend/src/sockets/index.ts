@@ -2,6 +2,7 @@ import { Server } from "socket.io";
 import { resolveToken, AuthUser } from "../middleware/auth";
 import { isAllowedOrigin } from "../config/origins";
 import { logger } from "../config/logger";
+import { BusinessProject } from "../models/BusinessProject";
 
 /**
  * Create the realtime server and place each user into only their authorized rooms:
@@ -30,12 +31,23 @@ export function setupSocket(httpServer: any) {
     next();
   });
 
-  io.on("connection", (socket) => {
+  io.on("connection", async (socket) => {
     const user = socket.data.user as AuthUser;
 
     socket.join(`user:${user.id}`);
     if (user.role === "ADMIN" || user.role === "MANAGER") socket.join("role:ADMIN");
-    if (user.role === "BUSINESS" && user.business) socket.join(`business:${user.business}`);
+    if (user.role === "BUSINESS") {
+      let businessId = user.business;
+      if (!businessId && user.businessProject) {
+        try {
+          const proj = await BusinessProject.findById(user.businessProject).select("business").lean();
+          if (proj?.business) businessId = String(proj.business);
+        } catch {
+          // ignore lookup failure; user room is still joined
+        }
+      }
+      if (businessId) socket.join(`business:${businessId}`);
+    }
 
     logger.debug("[socket] connected", { socketId: socket.id, userId: user.id, role: user.role });
     socket.on("disconnect", (reason) =>

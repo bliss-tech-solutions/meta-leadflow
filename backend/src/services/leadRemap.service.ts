@@ -1,5 +1,9 @@
 import { Lead } from "../models/Lead";
 import { BusinessProject } from "../models/BusinessProject";
+import { emitLeadEvent } from "../sockets";
+import { Business } from "../models/Business";
+import { Notification } from "../models/Notification";
+import { User } from "../models/User";
 import { logger } from "../config/logger";
 import { chooseRandomSalesperson } from "./leadDelivery.service";
 import { matchProduct, productLabel } from "../utils/productMatch";
@@ -25,7 +29,10 @@ function cleanId(value?: any): string {
  * 5. project name or business name contained within campaign / formName
  * 6. Historical cohort mapping: if other leads from the exact same campaign / form were mapped
  */
-export async function remapUnmappedLeads(): Promise<{ remappedCount: number; scannedCount: number }> {
+export async function remapUnmappedLeads(
+  io?: any,
+  opts: { silent?: boolean } = {},
+): Promise<{ remappedCount: number; scannedCount: number }> {
   try {
     const unmappedLeads = await Lead.find({
       $or: [{ businessProject: { $exists: false } }, { businessProject: null }],
@@ -192,6 +199,36 @@ export async function remapUnmappedLeads(): Promise<{ remappedCount: number; sca
 
         await lead.save({ timestamps: lead.source !== "IMPORT" });
         remappedCount++;
+
+        if (io && !opts.silent && lead.source !== "IMPORT" && lead.deliveryStatus === "RELEASED") {
+          const bizId = (lead as any).business;
+          if (lead.assignedTo) {
+            await Notification.create({
+              user: lead.assignedTo,
+              type: "NEW_LEAD",
+              title: "New lead assigned",
+              message: `${lead.name}${lead.phone ? ` · ${lead.phone}` : ""} was mapped and assigned to you.`,
+              entityType: "Lead",
+              entityId: lead.id,
+            }).catch(() => {});
+          }
+          if (bizId) {
+            const owners = await User.find({ role: "BUSINESS", business: bizId, isActive: true }).select("_id").lean();
+            if (owners.length) {
+              await Notification.insertMany(
+                owners.map((o) => ({
+                  user: o._id,
+                  type: "NEW_LEAD",
+                  title: "New lead received",
+                  message: `${lead.name}${lead.phone ? ` · ${lead.phone}` : ""} was mapped to your project.`,
+                  entityType: "Lead",
+                  entityId: lead.id,
+                })),
+              ).catch(() => {});
+            }
+          }
+          emitLeadEvent(io, "new_lead", { lead: lead.toObject() }, { assignedTo: lead.assignedTo, business: bizId });
+        }
       }
     }
 

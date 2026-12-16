@@ -1,7 +1,7 @@
 import { Pressable, Text, View } from "react-native";
 import { router } from "expo-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlarmClock, Bell, CalendarCheck2, CheckCircle2, Inbox, Phone, PhoneCall, Timer, Trophy } from "lucide-react-native";
+import { AlarmClock, Bell, CalendarCheck2, CheckCircle2, Inbox, Phone, PhoneCall, Trophy } from "lucide-react-native";
 import { get, patch } from "../../api/client";
 import { useAuth } from "../../auth/store";
 import { useCan } from "../../auth/permissions";
@@ -86,7 +86,6 @@ export default function TodayScreen() {
         <Stat label="New, uncalled" value={s?.uncontactedCount ?? (q.isLoading ? "…" : 0)} icon={<Inbox size={16} color="#0EA5E9" />} tone="#0EA5E9" onPress={() => router.push("/leads")} />
       </View>
       <View className="mt-2.5 flex-row gap-2.5">
-        <Stat label={`Past ${s?.slaMinutes ?? 15}-min SLA`} value={s?.slaBreached ?? "–"} icon={<Timer size={16} color="#8B5CF6" />} tone="#8B5CF6" />
         <Stat label="Calls today" value={s?.callsToday ?? "–"} icon={<PhoneCall size={16} color="#4F46E5" />} />
         <Stat label="Won this month" value={s?.wonThisMonth ?? "–"} icon={<Trophy size={16} color="#16A34A" />} tone="#16A34A" />
       </View>
@@ -116,14 +115,12 @@ export default function TodayScreen() {
         Waiting for first contact
       </SectionTitle>
       {q.data && !q.data.uncontacted?.length ? <EmptyState title="All caught up" message="Every new lead has been contacted. 🎉" icon={<CheckCircle2 size={28} color="#16A34A" />} /> : null}
-      {q.data?.uncontacted?.map((l: any) => {
-        const late = (Date.now() - new Date(l.createdAt).getTime()) / 60000 > (s?.slaMinutes ?? 15);
-        return (
+      {q.data?.uncontacted?.map((l: any) => (
           <Card key={l._id} className="mb-2 flex-row items-center gap-3" onPress={() => router.push(`/leads/${l._id}`)}>
             <Avatar name={l.name} size={40} />
             <View className="flex-1">
               <Text className="text-[15px] font-semibold text-slate-900 dark:text-white" numberOfLines={1}>{l.name}</Text>
-              <Text className={late ? "text-[13px] font-medium text-rose-600" : "text-[13px] text-slate-500"} numberOfLines={1}>
+              <Text className="text-[13px] text-slate-500" numberOfLines={1}>
                 {l.businessProject?.name || "Unmapped"} · {timeAgo(l.createdAt)}
               </Text>
             </View>
@@ -131,8 +128,7 @@ export default function TodayScreen() {
             {l.phone ? <IconButton tone="brand" icon={<Phone size={18} color="#4F46E5" />} label={`Call ${l.name}`} onPress={() => startCall(l)} /> : null}
             {canWhatsApp && l.phone ? <IconButton tone="whatsapp" icon={<WhatsAppGlyph size={18} color="#059669" />} label={`WhatsApp ${l.name}`} onPress={() => openWhatsApp(l._id)} /> : null}
           </Card>
-        );
-      })}
+      ))}
     </Screen>
   );
 }

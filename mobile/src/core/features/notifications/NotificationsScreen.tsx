@@ -29,7 +29,9 @@ export default function NotificationsScreen() {
     queryFn: ({ pageParam }) => get<{ notifications: any[]; unreadCount: number; nextCursor: string | null }>("/notifications", { cursor: pageParam || undefined, limit: 30 }),
     getNextPageParam: (last) => last.nextCursor || undefined,
   });
-  const items = q.data?.pages.flatMap((p) => p.notifications) || [];
+  const items = (q.data?.pages.flatMap((p) => p.notifications) || []).filter(
+    (n) => !String(n.type || "").startsWith("SLA"),
+  );
   const unread = q.data?.pages[0]?.unreadCount || 0;
 
   async function open(n: any) {

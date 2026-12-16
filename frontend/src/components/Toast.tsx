@@ -203,22 +203,6 @@ export default function RealtimeToast() {
       addPopup(popup);
     };
 
-    const onSla = (p: any) =>
-      addPopup({
-        id: `sla-${p?.leadId}-${Date.now()}`,
-        kind: "ALERT",
-        title: "Lead waiting for first contact",
-        message: `${p?.name || "A lead"} has been waiting ${p?.minutes ?? ""} minutes. Call now to keep your SLA.`,
-        tone: "amber",
-      });
-    const onEscalated = (p: any) =>
-      addPopup({
-        id: `esc-${p?.leadId}-${Date.now()}`,
-        kind: "ALERT",
-        title: "SLA breached",
-        message: `${p?.name || "A lead"} is still uncontacted. Consider reassigning.`,
-        tone: "rose",
-      });
     const onNotification = (p: any) => {
       if (p?.type === "MENTION")
         addPopup({ id: `mention-${p?.leadId}-${Date.now()}`, kind: "MENTION", title: "You were mentioned", message: "A teammate mentioned you in a lead note.", tone: "violet" });
@@ -239,8 +223,6 @@ export default function RealtimeToast() {
       if (p?.userId === user.id && p?.isActive === false) logout();
     };
 
-    socket.on("sla_warning", onSla);
-    socket.on("sla_escalated", onEscalated);
     socket.on("notification", onNotification);
     socket.on("whatsapp_message", onWhatsApp);
     socket.on("unassigned_leads", onUnassigned);
@@ -271,8 +253,6 @@ export default function RealtimeToast() {
     if (!socket.connected) socket.connect();
 
     return () => {
-      socket.off("sla_warning", onSla);
-      socket.off("sla_escalated", onEscalated);
       socket.off("notification", onNotification);
       socket.off("whatsapp_message", onWhatsApp);
       socket.off("unassigned_leads", onUnassigned);

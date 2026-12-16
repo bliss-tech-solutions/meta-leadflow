@@ -11,7 +11,9 @@ export async function connectDB(): Promise<typeof mongoose> {
 
   connectionPromise = mongoose.connect(env.MONGO_URI, {
     dbName: env.MONGO_DB_NAME,
-    serverSelectionTimeoutMS: 10_000,
+    serverSelectionTimeoutMS: 15_000,
+    connectTimeoutMS: 15_000,
+    socketTimeoutMS: 60_000,
     maxPoolSize: 20,
     minPoolSize: 0,
     autoIndex: env.NODE_ENV !== "production",

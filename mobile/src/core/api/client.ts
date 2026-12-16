@@ -2,7 +2,8 @@ import * as SecureStore from "expo-secure-store";
 import { API_URL, APP_VERSION } from "../config";
 
 const REFRESH_KEY = "leadflow.refreshToken";
-const TIMEOUT_MS = 20_000;
+// Allow backend serverless invocations up to 60s (plus 5s network headroom).
+const TIMEOUT_MS = 65_000;
 
 export class ApiError extends Error {
   status: number;

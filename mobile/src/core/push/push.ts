@@ -51,7 +51,7 @@ async function ensureChannels() {
     sound: "default",
   });
   await N.setNotificationChannelAsync("reminders", {
-    name: "Follow-up reminders & SLA",
+    name: "Follow-up reminders",
     importance: N.AndroidImportance.HIGH,
     vibrationPattern: [0, 200, 100, 200],
     sound: "default",
@@ -171,7 +171,9 @@ export function usePushNotifications() {
     if (!N) return;
     const received = N.addNotificationReceivedListener((n) => {
       const c = n.request.content;
-      queryClient.invalidateQueries({ queryKey: ["notifications"] });
+      [["notifications"], ["leads"], ["stats"], ["my-day"], ["board"]].forEach((queryKey) =>
+        queryClient.invalidateQueries({ queryKey }),
+      );
       toast.info(c.title || "LeadFlow", c.body || "", () => openFromNotification(c.data));
     });
     const tapped = N.addNotificationResponseReceivedListener((r) => {

@@ -8,20 +8,22 @@ import { registerPushToken, unregisterPushToken, sendPushNotification } from "..
 
 const r = Router();
 
+const HIDDEN_NOTIFICATION_TYPES = ["LEAD_ASSIGNED", "SLA_WARNING", "SLA_ESCALATION"];
+
 /**
  * GET /api/notifications?cursor=<id>&limit=30&unread=true
  * Current user's notifications, newest first, with cursor pagination for mobile infinite scroll.
  */
 r.get("/", auth, async (req, res) => {
   const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
-  const q: Record<string, unknown> = { user: req.user!.id, type: { $ne: "LEAD_ASSIGNED" } };
+  const q: Record<string, unknown> = { user: req.user!.id, type: { $nin: HIDDEN_NOTIFICATION_TYPES } };
   if (req.query.unread === "true") q.readAt = null;
   const cursor = String(req.query.cursor || "");
   if (cursor && Types.ObjectId.isValid(cursor)) q._id = { $lt: new Types.ObjectId(cursor) };
 
   const [notifications, unreadCount] = await Promise.all([
     Notification.find(q).sort({ _id: -1 }).limit(limit + 1).lean(),
-    Notification.countDocuments({ user: req.user!.id, type: { $ne: "LEAD_ASSIGNED" }, readAt: null }),
+    Notification.countDocuments({ user: req.user!.id, type: { $nin: HIDDEN_NOTIFICATION_TYPES }, readAt: null }),
   ]);
   const hasMore = notifications.length > limit;
   const page = hasMore ? notifications.slice(0, limit) : notifications;

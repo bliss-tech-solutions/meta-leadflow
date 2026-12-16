@@ -171,10 +171,6 @@ export default function BusinessWhatsAppAdmin({ businessId }: { businessId: stri
               <input type="checkbox" checked={Boolean(settings.dailyDigest)} onChange={(e) => saveSetting("dailyDigest", e.target.checked)} className="h-4 w-4 accent-indigo-600" />
             </label>
             <label className="text-xs font-semibold text-slate-700">
-              First-contact SLA (minutes)
-              <input type="number" min={1} max={1440} defaultValue={settings.slaMinutes ?? 15} onBlur={(e) => saveSetting("slaMinutes", Math.max(1, Math.min(1440, Number(e.target.value) || 15)))} className={field} />
-            </label>
-            <label className="text-xs font-semibold text-slate-700">
               Auto-reassign after (hours, 0 = off)
               <input type="number" min={0} max={168} defaultValue={settings.autoReassignHours ?? 0} onBlur={(e) => saveSetting("autoReassignHours", Math.max(0, Math.min(168, Number(e.target.value) || 0)))} className={field} />
             </label>

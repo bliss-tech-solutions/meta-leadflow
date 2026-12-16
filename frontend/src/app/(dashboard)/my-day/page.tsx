@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { AlarmClock, CalendarCheck2, PhoneCall, Trophy, Timer, Inbox, Phone, Loader2, ArrowRight } from "lucide-react";
+import { AlarmClock, CalendarCheck2, PhoneCall, Trophy, Inbox, Phone, Loader2, ArrowRight } from "lucide-react";
 import Topbar from "../../../components/Topbar";
 import WhatsAppSendDrawer from "../../../components/WhatsAppSendDrawer";
 import WhatsAppIcon from "../../../components/WhatsAppIcon";
@@ -35,8 +35,8 @@ export default function MyDayPage() {
   useEffect(() => {
     void load();
     const refresh = () => void load();
-    ["new_lead", "lead_updated", "followup_updated", "call_logged", "sla_warning"].forEach((e) => socket.on(e, refresh));
-    return () => ["new_lead", "lead_updated", "followup_updated", "call_logged", "sla_warning"].forEach((e) => socket.off(e, refresh));
+    ["new_lead", "lead_updated", "followup_updated", "call_logged"].forEach((e) => socket.on(e, refresh));
+    return () => ["new_lead", "lead_updated", "followup_updated", "call_logged"].forEach((e) => socket.off(e, refresh));
   }, [load]);
 
   async function completeFollowup(id: string) {
@@ -56,7 +56,6 @@ export default function MyDayPage() {
     { label: "Overdue follow-ups", value: s?.overdueCount, Icon: AlarmClock, tone: "text-rose-600 bg-rose-50" },
     { label: "Due today", value: s?.todayCount, Icon: CalendarCheck2, tone: "text-amber-600 bg-amber-50" },
     { label: "Waiting first contact", value: s?.uncontactedCount, Icon: Inbox, tone: "text-sky-600 bg-sky-50" },
-    { label: `Past ${s?.slaMinutes ?? 15}-min SLA`, value: s?.slaBreached, Icon: Timer, tone: "text-violet-600 bg-violet-50" },
     { label: "Calls today", value: s?.callsToday, Icon: PhoneCall, tone: "text-indigo-600 bg-indigo-50" },
     { label: "Won this month", value: s?.wonThisMonth, Icon: Trophy, tone: "text-emerald-600 bg-emerald-50" },
   ];
@@ -103,7 +102,7 @@ export default function MyDayPage() {
       <Topbar title={`${greeting()}, ${user?.name?.split(" ")[0] || ""}`} subtitle="Your focus list for today — clear the red items first." />
       {error && <div className="rounded-xl bg-rose-50 p-3 text-sm text-rose-700">{error}</div>}
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
         {cards.map(({ label, value, Icon, tone }) => (
           <div key={label} className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
             <div className={`grid h-9 w-9 place-items-center rounded-xl ${tone}`}>
@@ -150,18 +149,14 @@ export default function MyDayPage() {
               </div>
             )}
             {data?.uncontacted?.length === 0 && <p className="py-6 text-center text-xs text-slate-500">Every new lead has been contacted.</p>}
-            {data?.uncontacted?.map((l: any) => {
-              const ageMin = (Date.now() - new Date(l.createdAt).getTime()) / 60000;
-              const late = ageMin > (s?.slaMinutes ?? 15);
-              return (
+            {data?.uncontacted?.map((l: any) => (
                 <div key={l._id} className="flex items-center gap-3 py-3">
                   <div className="min-w-0 flex-1">
                     <Link href={`/leads/${l._id}`} className="block truncate text-sm font-semibold text-slate-900 hover:text-indigo-600">
                       {l.name}
                     </Link>
                     <span className="block truncate text-[11px] text-slate-500">
-                      {l.businessProject?.name || "Unmapped"} ·{" "}
-                      <span className={late ? "font-semibold text-rose-600" : ""}>{timeAgo(l.createdAt)}</span>
+                      {l.businessProject?.name || "Unmapped"} · {timeAgo(l.createdAt)}
                     </span>
                   </div>
                   <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-bold ring-1 ${scoreTone(l.score)}`}>{l.score}</span>
@@ -176,8 +171,7 @@ export default function MyDayPage() {
                     </button>
                   )}
                 </div>
-              );
-            })}
+            ))}
           </div>
         </section>
       </div>

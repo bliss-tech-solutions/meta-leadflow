@@ -34,7 +34,7 @@ import reportsRoutes from "./routes/reports";
 import { processPushReceipts } from "./services/push.service";
 import { releaseHeldLeads, assignUnassignedLeads } from "./services/leadDelivery.service";
 import { retryFailedWebhookEvents } from "./services/webhookEvents.service";
-import { processLeadSla, processAutoReassign, processDailyDigests } from "./services/automation.service";
+import { processAutoReassign, processDailyDigests } from "./services/automation.service";
 import { whatsappManager } from "./services/whatsapp/sessionManager";
 import { processWhatsAppQueue } from "./services/whatsapp/queue";
 import { processFollowupReminders } from "./services/followupReminder.service";
@@ -52,7 +52,20 @@ declare global {
   }
 }
 
+const API_TIMEOUT_MS = 60_000;
+
+const isServerless = Boolean(
+  process.env.VERCEL ||
+    process.env.AWS_LAMBDA_FUNCTION_NAME ||
+    process.env.LAMBDA_TASK_ROOT ||
+    process.env.NETLIFY,
+);
+
 const server = http.createServer(app);
+// Allow API responses up to 60s on long-running Node hosts without premature socket/proxy drops.
+server.requestTimeout = API_TIMEOUT_MS + 5_000;
+server.keepAliveTimeout = API_TIMEOUT_MS + 5_000;
+server.headersTimeout = API_TIMEOUT_MS + 6_000;
 
 const io = setupSocket(server);
 
@@ -113,6 +126,24 @@ const healthHandler = (_req: Request, res: Response) =>
 
 app.get("/health", healthHandler);
 app.get("/api/health", healthHandler);
+
+// Ensure API responses have up to 60s and MongoDB is connected on serverless cold starts.
+app.use("/api", async (req, res, next) => {
+  if (typeof res.setTimeout === "function") {
+    res.setTimeout(API_TIMEOUT_MS, () => {
+      if (!res.headersSent) {
+        res.status(504).json({ message: "Request timed out after 60s" });
+      }
+    });
+  }
+  if (req.path === "/health") return next();
+  try {
+    await connectDB();
+    next();
+  } catch (err) {
+    next(err);
+  }
+});
 
 // Routes
 app.use("/api/auth", authRoutes);
@@ -198,8 +229,8 @@ function every(name: string, ms: number, fn: () => Promise<unknown>) {
 const timers: NodeJS.Timeout[] = [];
 
 function startJobs() {
-  // Keep free hosting tiers awake.
-  startKeepAliveService();
+  // Keep free hosting tiers (e.g. Render) awake by pinging /health every 5 minutes.
+  timers.push(startKeepAliveService());
 
   // Held-lead release + retry for released-but-unassigned leads (30s).
   timers.push(
@@ -212,10 +243,9 @@ function startJobs() {
   // Follow-up reminders (atomic claim on reminder24hSentAt prevents duplicates).
   timers.push(every("followup-reminders", 60_000, () => processFollowupReminders(io)));
 
-  // Lead SLA alerts, escalation and auto-reassignment.
+  // Auto-reassignment and daily digests (SLA breach alerts disabled).
   timers.push(
     every("lead-automation", 60_000, async () => {
-      await processLeadSla(io);
       await processAutoReassign(io);
       await processDailyDigests();
     }),
@@ -236,28 +266,37 @@ process.on("unhandledRejection", (reason: any) => {
   logger.error("Unhandled promise rejection", { error: reason?.message || String(reason), stack: reason?.stack });
 });
 
-// Start server
-connectDB()
-  .then(async () => {
-    await migrateBusinesses();
-    server.listen(env.PORT, "0.0.0.0", () => {
-      logger.info("API server started", {
-        port: env.PORT,
-        host: "0.0.0.0",
-        environment: process.env.NODE_ENV,
-      });
-
-      startJobs();
-    });
-  })
-  .catch((err) => {
-    logger.error("Failed to start API server", {
+// Start server (skipped on serverless platforms like Vercel which invoke `app` per request)
+if (isServerless) {
+  void connectDB().catch((err) => {
+    logger.error("Failed to warm MongoDB connection", {
       error: err?.message,
       stack: err?.stack,
     });
-
-    process.exitCode = 1;
   });
+} else {
+  connectDB()
+    .then(async () => {
+      await migrateBusinesses();
+      server.listen(env.PORT, "0.0.0.0", () => {
+        logger.info("API server started", {
+          port: env.PORT,
+          host: "0.0.0.0",
+          environment: process.env.NODE_ENV,
+        });
+
+        startJobs();
+      });
+    })
+    .catch((err) => {
+      logger.error("Failed to start API server", {
+        error: err?.message,
+        stack: err?.stack,
+      });
+
+      process.exitCode = 1;
+    });
+}
 
 const shutdown = (signal: string) => {
   logger.info("Shutting down API server", { signal });
@@ -276,6 +315,10 @@ const shutdown = (signal: string) => {
 
 process.once("SIGTERM", () => shutdown("SIGTERM"));
 process.once("SIGINT", () => shutdown("SIGINT"));
+
+// Vercel serverless function invocation duration (60s).
+export const maxDuration = 60;
+export const config = { maxDuration: 60 };
 
 // Default export for serverless platforms (e.g. Vercel) that wrap the Express app.
 export default app;

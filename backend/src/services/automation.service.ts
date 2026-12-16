@@ -27,75 +27,10 @@ async function settingsByBusiness(): Promise<Map<string, BizSettings>> {
 }
 
 /**
- * SLA: a NEW lead nobody has contacted within `slaMinutes` alerts its salesperson;
- * at twice the SLA it escalates to the business owner (and admins).
+ * SLA breach notifications are currently disabled.
  */
-export async function processLeadSla(io: any) {
-  const settings = await settingsByBusiness();
-  const minSla = Math.min(env.LEAD_SLA_MINUTES, ...[...settings.values()].map((s) => s.slaMinutes));
-  const cutoff = new Date(Date.now() - minSla * 60_000);
-  const oldest = new Date(Date.now() - 3 * 24 * 60 * 60_000);
-
-  const candidates = await Lead.find({
-    status: "NEW",
-    deliveryStatus: "RELEASED",
-    lastContactAt: { $exists: false },
-    assignedTo: { $exists: true },
-    createdAt: { $lte: cutoff, $gte: oldest },
-    $or: [{ slaAlertedAt: { $exists: false } }, { slaEscalatedAt: { $exists: false } }],
-  })
-    .select("_id name phone assignedTo assignedAt business createdAt slaAlertedAt slaEscalatedAt")
-    .limit(200)
-    .lean();
-
-  for (const lead of candidates as any[]) {
-    const sla = settings.get(String(lead.business))?.slaMinutes ?? env.LEAD_SLA_MINUTES;
-    const startedAt = new Date(lead.assignedAt || lead.createdAt).getTime();
-    const ageMin = (Date.now() - startedAt) / 60_000;
-
-    if (!lead.slaAlertedAt && ageMin >= sla) {
-      const claimed = await Lead.updateOne({ _id: lead._id, slaAlertedAt: { $exists: false } }, { $set: { slaAlertedAt: new Date() } });
-      if (!claimed.modifiedCount) continue;
-      await Notification.create({
-        user: lead.assignedTo,
-        type: "SLA_WARNING",
-        title: "Lead waiting for first contact",
-        message: `${lead.name}${lead.phone ? ` · ${lead.phone}` : ""} has not been contacted for ${Math.round(ageMin)} minutes.`,
-        entityType: "Lead",
-        entityId: String(lead._id),
-      });
-      io?.to(`user:${lead.assignedTo}`).emit("sla_warning", { leadId: String(lead._id), name: lead.name, minutes: Math.round(ageMin) });
-    } else if (lead.slaAlertedAt && !lead.slaEscalatedAt && ageMin >= sla * 2) {
-      const claimed = await Lead.updateOne({ _id: lead._id, slaEscalatedAt: { $exists: false } }, { $set: { slaEscalatedAt: new Date() } });
-      if (!claimed.modifiedCount) continue;
-      const owners = await User.find({
-        isActive: true,
-        $or: [{ role: { $in: ["ADMIN", "MANAGER"] } }, ...(lead.business ? [{ role: "BUSINESS", business: lead.business }] : [])],
-      })
-        .select("_id")
-        .lean();
-      const seller = await User.findById(lead.assignedTo).select("name").lean();
-      if (owners.length) {
-        await Notification.insertMany(
-          owners.map((o) => ({
-            user: o._id,
-            type: "SLA_ESCALATION",
-            title: "Lead SLA breached",
-            message: `${lead.name} assigned to ${seller?.name || "a salesperson"} is still uncontacted after ${Math.round(ageMin)} minutes.`,
-            entityType: "Lead",
-            entityId: String(lead._id),
-          })),
-        );
-      }
-      await logActivity({
-        lead: String(lead._id),
-        type: "SLA_ESCALATED",
-        title: "SLA escalated",
-        description: `No first contact after ${Math.round(ageMin)} minutes.`,
-      });
-      emitLeadEvent(io, "sla_escalated", { leadId: String(lead._id), name: lead.name }, { business: lead.business });
-    }
-  }
+export async function processLeadSla(_io: any) {
+  return;
 }
 
 /**
