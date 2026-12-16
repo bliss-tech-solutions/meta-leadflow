@@ -12,6 +12,8 @@ const schema = z.object({
   REDIS_URL: z.string().default("redis://127.0.0.1:6379"),
   META_VERIFY_TOKEN: z.string().default("leadflow-demo-token"),
   LEADSYNC_WEBHOOK_SECRET: z.string().optional(),
+  /** Secret for GET/POST /api/cron/tick (Vercel Cron sends it as a Bearer token). */
+  CRON_SECRET: z.string().optional(),
   META_APP_SECRET: z.string().optional(),
   META_ACCESS_TOKEN: z.string().optional(),
   META_GRAPH_VERSION: z.string().optional(),
@@ -46,8 +48,8 @@ const schema = z.object({
   // Mobile apps: forced update / maintenance (see routes/appConfig.ts)
   APP_MIN_VERSION_ADMIN: z.string().default("1.0.0"),
   APP_MIN_VERSION_PARTNER: z.string().default("1.0.0"),
-  APP_LATEST_VERSION_ADMIN: z.string().default("1.0.0"),
-  APP_LATEST_VERSION_PARTNER: z.string().default("1.0.0"),
+  APP_LATEST_VERSION_ADMIN: z.string().default("1.0.1"),
+  APP_LATEST_VERSION_PARTNER: z.string().default("1.0.1"),
   APP_MAINTENANCE: z
     .string()
     .default("false")

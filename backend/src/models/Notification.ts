@@ -1,4 +1,5 @@
 import { Schema, model, Document, Types } from "mongoose";
+import { trackBackgroundTask } from "../utils/backgroundTasks";
 
 export interface INotification extends Document {
   user: Types.ObjectId;
@@ -49,16 +50,23 @@ schema.index({ user: 1, readAt: 1, createdAt: -1 });
  */
 function dispatchPush(docs: any[]) {
   if (!docs.length) return;
+  // Tracked so serverless hosts (Vercel) finish sending before the response ends.
   // Lazy import avoids a circular dependency (push.service -> User model).
-  setImmediate(() => {
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      const { pushForNotifications } = require("../services/push.service") as typeof import("../services/push.service");
-      void pushForNotifications(docs.map((d) => (d.toObject ? d.toObject() : d))).catch(() => undefined);
-    } catch {
-      /* push is best-effort */
-    }
-  });
+  void trackBackgroundTask(
+    new Promise<void>((resolve) => {
+      setImmediate(async () => {
+        try {
+          // eslint-disable-next-line @typescript-eslint/no-require-imports
+          const { pushForNotifications } = require("../services/push.service") as typeof import("../services/push.service");
+          await pushForNotifications(docs.map((d) => (d.toObject ? d.toObject() : d)));
+        } catch {
+          /* push is best-effort */
+        } finally {
+          resolve();
+        }
+      });
+    }),
+  );
 }
 
 schema.pre("save", function () {

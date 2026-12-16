@@ -39,6 +39,8 @@ import { whatsappManager } from "./services/whatsapp/sessionManager";
 import { processWhatsAppQueue } from "./services/whatsapp/queue";
 import { processFollowupReminders } from "./services/followupReminder.service";
 import { startKeepAliveService } from "./services/keepAlive.service";
+import cronRoutes from "./routes/cron";
+import { flushBackgroundTasks, hasBackgroundTasks } from "./utils/backgroundTasks";
 
 import { Request, Response, NextFunction } from "express";
 
@@ -79,6 +81,20 @@ app.disable("x-powered-by");
 app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
 
 app.set("trust proxy", 1);
+
+// Serverless (Vercel) freezes the function once the response is sent, so finish
+// fire-and-forget work (phone pushes for new leads, reminders...) before ending it.
+if (isServerless) {
+  app.use((_req, res, next) => {
+    const end = res.end.bind(res) as (...args: any[]) => Response;
+    (res as any).end = (...args: any[]) => {
+      if (!hasBackgroundTasks()) return end(...args);
+      void flushBackgroundTasks(8000).finally(() => end(...args));
+      return res;
+    };
+    next();
+  });
+}
 
 app.use(
   cors({
@@ -163,6 +179,7 @@ app.use("/api/admin", adminRoutes);
 app.use("/api/spend", spendRoutes);
 app.use("/api/reports", reportsRoutes);
 app.use("/api/app", appConfigRoutes);
+app.use("/api/cron", cronRoutes);
 app.get("/api/meta-data/cities", metaDataCitiesHandler);
 
 // 404

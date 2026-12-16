@@ -3,10 +3,11 @@ import { AppState } from "react-native";
 import { router } from "expo-router";
 import { io, type Socket } from "socket.io-client";
 import { SOCKET_URL } from "../config";
-import { refreshSession, tokenStore } from "../api/client";
+import { get, refreshSession, tokenStore } from "../api/client";
 import { queryClient } from "../query";
 import { useAuth } from "../auth/store";
 import { toast } from "../ui/toast";
+import { alertKey, firstSighting } from "./dedupe";
 
 let socket: Socket | null = null;
 
@@ -26,6 +27,12 @@ const INVALIDATE: Record<string, string[][]> = {
   whatsapp_status: [["wa-status"]],
   notification: [["notifications"]],
 };
+
+/** Notification types worth an in-app toast when they arrive by polling. */
+const LEAD_ALERT_TYPES = new Set(["NEW_LEAD", "LEAD_ASSIGNED", "LEAD_RELEASED", "HELD_LEAD_RELEASED", "FOLLOWUP_REMINDER", "FOLLOWUP_DUE_SOON"]);
+const POLL_MS = 20_000;
+
+type PolledNotification = { _id: string; type: string; title: string; message?: string; entityType?: string; entityId?: string; createdAt: string };
 
 function syncLiveQueries() {
   [["leads"], ["board"], ["my-day"], ["stats"], ["notifications"]].forEach((queryKey) =>
@@ -49,7 +56,8 @@ export function useRealtime() {
       reconnection: true,
       reconnectionAttempts: Infinity,
       reconnectionDelay: 500,
-      reconnectionDelayMax: 5_000,
+      // Serverless hosts (Vercel) can't keep sockets open; back off so failed retries don't drain the battery.
+      reconnectionDelayMax: 30_000,
       timeout: 60_000,
       auth: (cb) => cb({ token: tokenStore.access }),
     });
@@ -58,6 +66,44 @@ export function useRealtime() {
     s.on("connect", () => {
       syncLiveQueries();
     });
+
+    /*
+     * Polling fallback: when the socket is down (always the case on a serverless backend),
+     * check the notification feed every 20s while the app is open. New lead/assignment
+     * notifications refresh the lists and show a toast, exactly like the socket events.
+     */
+    let lastSeenId: string | null = null;
+    let polling = false;
+    const poll = async () => {
+      if (polling || s.connected || AppState.currentState !== "active") return;
+      polling = true;
+      try {
+        const res = await get<{ notifications: PolledNotification[] }>("/notifications", { limit: 10 });
+        const list = res?.notifications || [];
+        if (lastSeenId === null) {
+          // First poll only sets the baseline: don't replay old notifications.
+          lastSeenId = list[0]?._id || "";
+          return;
+        }
+        const fresh = list.filter((n) => n._id > (lastSeenId as string));
+        if (!fresh.length) return;
+        lastSeenId = fresh[0]._id;
+        syncLiveQueries();
+        queryClient.invalidateQueries({ queryKey: ["followups"] });
+        // Oldest first, at most 3 toasts per poll.
+        for (const n of fresh.reverse().slice(-3)) {
+          if (!LEAD_ALERT_TYPES.has(n.type) || !firstSighting(alertKey(n.type, n.entityId))) continue;
+          const leadId = n.entityType === "Lead" && /^[a-f0-9]{24}$/.test(n.entityId || "") ? n.entityId : null;
+          toast.info(n.title || "LeadFlow", n.message || "", () => router.push(leadId ? `/leads/${leadId}` : "/notifications"));
+        }
+      } catch {
+        // Offline or server cold start: try again next tick.
+      } finally {
+        polling = false;
+      }
+    };
+    const timer = setInterval(poll, POLL_MS);
+    poll();
 
     s.on("connect_error", async (err) => {
       // Access tokens are short-lived: refresh and let socket.io retry with the new one.
@@ -77,7 +123,7 @@ export function useRealtime() {
 
     s.on("new_lead", (p: any) => {
       const lead = p?.lead;
-      if (!lead?._id) return;
+      if (!lead?._id || !firstSighting(alertKey("NEW_LEAD", lead._id))) return;
       toast.info(
         "New lead received",
         `${lead.name || "Lead"}${lead.phone ? ` · ${lead.phone}` : ""}`,
@@ -101,12 +147,14 @@ export function useRealtime() {
       if (st === "active") {
         if (!s.connected) s.connect();
         syncLiveQueries();
+        poll();
       }
       if (st === "background") s.disconnect();
     });
 
     return () => {
       sub.remove();
+      clearInterval(timer);
       s.removeAllListeners();
       s.disconnect();
       socket = null;

@@ -9,6 +9,7 @@ import { EAS_PROJECT_ID } from "../config";
 import { useAuth } from "../auth/store";
 import { queryClient } from "../query";
 import { toast } from "../ui/toast";
+import { alertKey, firstSighting } from "../realtime/dedupe";
 
 type NotificationsModule = typeof import("expo-notifications");
 
@@ -174,6 +175,8 @@ export function usePushNotifications() {
       [["notifications"], ["leads"], ["stats"], ["my-day"], ["board"]].forEach((queryKey) =>
         queryClient.invalidateQueries({ queryKey }),
       );
+      const d: any = c.data || {};
+      if (!firstSighting(alertKey(d.type, d.entityId))) return;
       toast.info(c.title || "LeadFlow", c.body || "", () => openFromNotification(c.data));
     });
     const tapped = N.addNotificationResponseReceivedListener((r) => {

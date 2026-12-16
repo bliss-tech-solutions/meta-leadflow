@@ -7,6 +7,7 @@ import { Eye, EyeOff, Lock, Mail, ShieldCheck, Briefcase } from "lucide-react-na
 import { useAuth } from "../../auth/store";
 import { Button, Field } from "../../ui";
 import { useTheme } from "../../ui/theme";
+import { TbsLogo } from "../../ui/TbsLogo";
 import { toast } from "../../ui/toast";
 import { APP_NAME, APP_VARIANT } from "../../config";
 
@@ -119,12 +120,7 @@ export default function LoginScreen() {
           </Text>
           <View className="items-center">
             <Text className="mb-4 text-[10px] font-semibold tracking-wider text-slate-400 dark:text-slate-500 uppercase">Developed by</Text>
-            <Image
-              source={require("../../../../assets/tbs-dark.jpg")}
-              style={{ width: 110, height: 26 }}
-              contentFit="contain"
-              accessibilityLabel="Developed by TBS"
-            />
+            <TbsLogo width={96} />
           </View>
         </View>
       </ScrollView>

@@ -1,3 +1,4 @@
+/// <reference types="node" />
 import fs from "fs";
 import path from "path";
 import type { ConfigContext, ExpoConfig } from "expo/config";
@@ -57,7 +58,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   slug: v.slug,
   owner: "harsh2414",
   scheme: v.scheme,
-  version: "1.0.0",
+  version: "1.0.1",
   orientation: "portrait",
   icon: "./assets/icon.png",
   userInterfaceStyle: "automatic",
@@ -100,7 +101,14 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     ["expo-image-picker", { photosPermission: "Choose a profile photo or project documents to upload." }],
     [
       "expo-splash-screen",
-      { image: "./assets/splash-icon.png", imageWidth: 180, resizeMode: "contain", backgroundColor: "#FFFFFF", dark: { backgroundColor: "#0B1120" } },
+      {
+        // App icon + TBS logo. Light theme uses the black "tbs-dark" wordmark; dark theme the white one.
+        image: "./assets/splash-icon.png",
+        imageWidth: 240,
+        resizeMode: "contain",
+        backgroundColor: "#FFFFFF",
+        dark: { image: "./assets/splash-icon-dark.png", backgroundColor: "#0B1120" },
+      },
     ],
   ],
   // Typed routes are generated per variant; shared screens link to both apps, so keep them off.
@@ -110,6 +118,13 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     apiUrl: process.env.EXPO_PUBLIC_API_URL || "http://10.0.2.2:4000/api",
     eas: v.projectId ? { projectId: v.projectId } : undefined,
   },
-  updates: v.projectId ? { url: `https://u.expo.dev/${v.projectId}` } : undefined,
+  updates: v.projectId
+    ? {
+        url: `https://u.expo.dev/${v.projectId}`,
+        enabled: true,
+        checkAutomatically: "ON_LOAD",
+        fallbackToCacheTimeout: 0,
+      }
+    : undefined,
   runtimeVersion: { policy: "appVersion" },
 });

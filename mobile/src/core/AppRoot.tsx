@@ -17,6 +17,7 @@ import { useRealtime } from "./realtime/socket";
 import { usePushNotifications } from "./push/push";
 import { Toaster, toast } from "./ui/toast";
 import { useTheme } from "./ui/theme";
+import { TbsLogo } from "./ui/TbsLogo";
 import { Button } from "./ui";
 import { APP_NAME, APP_VARIANT, APP_VERSION } from "./config";
 
@@ -101,12 +102,7 @@ function AppSplashScreen() {
       </View>
       <View className="items-center pb-4">
         <Text className="mb-2 text-[10px] font-semibold tracking-wider text-slate-400 dark:text-slate-500 uppercase">Developed by</Text>
-        <Image
-          source={require("../../assets/tbs-dark.jpg")}
-          style={{ width: 120, height: 40 }}
-          contentFit="contain"
-          accessibilityLabel="Developed by TBS"
-        />
+        <TbsLogo width={120} />
       </View>
     </View>
   );
