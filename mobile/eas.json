@@ -5,11 +5,11 @@
 
     "partner-base": {
       "extends": "base",
-      "env": { "APP_VARIANT": "partner", "EAS_PROJECT_ID_PARTNER": "cb37b00f-b997-4981-823f-7470c66a83b6" }
+      "env": { "APP_VARIANT": "partner", "EAS_PROJECT_ID_PARTNER": "81d74915-3475-42db-b513-006dd63beefa" }
     },
     "admin-base": {
       "extends": "base",
-      "env": { "APP_VARIANT": "admin", "EAS_PROJECT_ID_ADMIN": "9afea4df-3a4e-4437-b1fc-2df14d92ce05" }
+      "env": { "APP_VARIANT": "admin", "EAS_PROJECT_ID_ADMIN": "6feff246-3a6e-45b1-b875-6de712261ea3" }
     },
 
     "partner-dev": { "extends": "partner-base", "developmentClient": true, "distribution": "internal", "channel": "partner-dev" },

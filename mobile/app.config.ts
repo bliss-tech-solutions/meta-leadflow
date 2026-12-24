@@ -56,7 +56,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: v.name,
   slug: v.slug,
-  owner: "harsh2414",
+  owner: "theblisssolution",
   scheme: v.scheme,
   version: "1.0.1",
   orientation: "portrait",
