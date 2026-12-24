@@ -63,6 +63,12 @@ r.delete("/clear-read", auth, async (req, res) => {
   res.json({ success: true });
 });
 
+/** DELETE /api/notifications/all — delete every notification of the caller. */
+r.delete("/all", auth, async (req, res) => {
+  const result = await Notification.deleteMany({ user: req.user!.id });
+  res.json({ success: true, deleted: result.deletedCount || 0 });
+});
+
 /* ------------------------------------------------------------------ */
 /* Push devices & preferences                                          */
 /* ------------------------------------------------------------------ */

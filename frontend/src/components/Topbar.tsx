@@ -106,8 +106,16 @@ export default function Topbar({
     await loadNotifications();
   }
 
-  async function clearRead() {
-    await api("/notifications/clear-read", { method: "DELETE" });
+  async function deleteOne(id: string) {
+    setItems((list) => list.filter((n) => n._id !== id));
+    await api(`/notifications/${id}`, { method: "DELETE" }).catch(() => undefined);
+    await loadNotifications();
+  }
+
+  async function deleteAll() {
+    if (!window.confirm("Delete all notifications? This can't be undone.")) return;
+    setItems([]);
+    await api("/notifications/all", { method: "DELETE" }).catch(() => undefined);
     await loadNotifications();
   }
 
@@ -191,11 +199,12 @@ export default function Topbar({
                     <CheckCheck size={14} /> Read all
                   </button>
                   <button
-                    onClick={clearRead}
-                    title="Clear read notifications"
-                    className="grid h-8 w-8 place-items-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                    onClick={deleteAll}
+                    disabled={!items.length}
+                    title="Delete all notifications"
+                    className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-40"
                   >
-                    <Trash2 size={14} />
+                    <Trash2 size={14} /> Delete all
                   </button>
                 </div>
               </div>
@@ -225,15 +234,25 @@ export default function Topbar({
                           {new Date(item.createdAt).toLocaleString()}
                         </small>
                       </div>
-                      {!item.readAt && (
+                      <div className="flex shrink-0 flex-col items-end gap-1 self-start">
+                        {!item.readAt && (
+                          <button
+                            onClick={() => markRead(item._id)}
+                            title="Mark as read"
+                            className="rounded-lg px-2 py-1 text-[10px] font-semibold text-indigo-600 hover:bg-indigo-50"
+                          >
+                            Read
+                          </button>
+                        )}
                         <button
-                          onClick={() => markRead(item._id)}
-                          title="Mark as read"
-                          className="self-start rounded-lg px-2 py-1 text-[10px] font-semibold text-indigo-600 hover:bg-indigo-50"
+                          onClick={() => deleteOne(item._id)}
+                          title="Delete notification"
+                          aria-label="Delete notification"
+                          className="grid h-6 w-6 place-items-center rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-600"
                         >
-                          Read
+                          <Trash2 size={12} />
                         </button>
-                      )}
+                      </div>
                     </div>
                   ))
                 ) : (
