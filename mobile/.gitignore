@@ -46,3 +46,6 @@ dist-admin/
 dist-partner/
 dist-admin-ios/
 dist-partner-ios/
+
+# Firebase config: stored as the EAS file variable GOOGLE_SERVICES_JSON
+google-services*.json

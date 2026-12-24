@@ -97,7 +97,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     "expo-web-browser",
     "expo-status-bar",
     ["expo-local-authentication", { faceIDPermission: "Use Face ID to unlock LeadFlow quickly and securely." }],
-    ["expo-notifications", { color: v.color, defaultChannel: "leads" }],
+    ["expo-notifications", { icon: "./assets/notification-icon.png", color: v.color, defaultChannel: "leads" }],
     ["expo-image-picker", { photosPermission: "Choose a profile photo or project documents to upload." }],
     [
       "expo-splash-screen",
