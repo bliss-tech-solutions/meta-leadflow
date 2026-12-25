@@ -475,8 +475,10 @@ r.patch("/:id/status", auth, roles("ADMIN", "MANAGER", "BUSINESS"), async (req, 
  */
 r.get("/me", auth, async (req, res) => {
   const user = await User.findById(req.user!.id)
-    .select("name email role isActive dailyLeadLimit profilePhotoUrl businessProject")
-    .populate("businessProject", "name stage developerGroup reraNumber");
+    .select("name email role isActive dailyLeadLimit profilePhotoUrl businessProject business assignedProjects lastLoginAt createdAt")
+    .populate("businessProject", "name stage developerGroup reraNumber")
+    .populate("business", "name")
+    .populate("assignedProjects", "name");
   if (!user) return res.status(404).json({ message: "User not found" });
   res.json({ user });
 });

@@ -5,6 +5,7 @@ import { createDocumentDownloadUrl } from "../s3.service";
 import { logActivity } from "../../utils/activity";
 import { emitLeadEvent } from "../../sockets";
 import { logger } from "../../config/logger";
+import { withFooter } from "./template";
 import { env } from "../../config/env";
 
 /**
@@ -61,8 +62,11 @@ async function deliver(io: any, msg: any) {
   }
 
   const ids: string[] = [];
-  if (msg.body?.trim()) {
-    const id = await whatsappManager.sendText(businessId, jid, msg.body);
+  // Every message carries the fixed TBS footer (added here, so no template can remove it).
+  // A documents-only message still gets the footer as its text.
+  const text = withFooter(msg.body);
+  {
+    const id = await whatsappManager.sendText(businessId, jid, text);
     if (id) ids.push(id);
   }
 

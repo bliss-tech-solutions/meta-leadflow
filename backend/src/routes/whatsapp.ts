@@ -8,7 +8,7 @@ import { Business } from "../models/Business";
 import { BusinessProject } from "../models/BusinessProject";
 import { whatsappManager } from "../services/whatsapp/sessionManager";
 import { sentTodayCount } from "../services/whatsapp/queue";
-import { renderTemplate, TEMPLATE_VARIABLES, DEFAULT_TEMPLATE_BODY, PRESET_TEMPLATES } from "../services/whatsapp/template";
+import { renderTemplate, withFooter, TEMPLATE_VARIABLES, DEFAULT_TEMPLATE_BODY, PRESET_TEMPLATES, WHATSAPP_FOOTER } from "../services/whatsapp/template";
 import { canAccessLead } from "../utils/leadAccess";
 import { normalizePhone } from "../utils/phone";
 import { env } from "../config/env";
@@ -124,9 +124,9 @@ r.get("/admin/sessions", auth, roles("ADMIN", "MANAGER"), async (_req, res) => {
 r.get("/templates", auth, async (req, res) => {
   const businessId = await callerBusinessId(req);
   const presets = PRESET_TEMPLATES;
-  if (!businessId) return res.json({ templates: [], presets, variables: TEMPLATE_VARIABLES, defaultBody: DEFAULT_TEMPLATE_BODY });
+  if (!businessId) return res.json({ templates: [], presets, variables: TEMPLATE_VARIABLES, defaultBody: DEFAULT_TEMPLATE_BODY, footer: WHATSAPP_FOOTER });
   const templates = await MessageTemplate.find({ business: businessId }).sort({ isDefault: -1, createdAt: 1 }).lean();
-  res.json({ templates, presets, variables: TEMPLATE_VARIABLES, defaultBody: DEFAULT_TEMPLATE_BODY });
+  res.json({ templates, presets, variables: TEMPLATE_VARIABLES, defaultBody: DEFAULT_TEMPLATE_BODY, footer: WHATSAPP_FOOTER });
 });
 
 const templateSchema = z.object({
@@ -248,7 +248,7 @@ r.get("/leads/:leadId/compose", auth, async (req, res) => {
     project: project ? { _id: project._id, name: project.name } : null,
     documents,
     templates: [
-      ...templates.map((t: any) => ({ ...t, preview: renderTemplate(t.body, ctx) })),
+      ...templates.map((t: any) => ({ ...t, preview: withFooter(renderTemplate(t.body, ctx)) })),
       ...(templates.length
         ? []
         : PRESET_TEMPLATES.map((p, i) => ({
@@ -257,10 +257,11 @@ r.get("/leads/:leadId/compose", auth, async (req, res) => {
             body: p.body,
             isDefault: i === 0,
             defaultDocumentIds: [],
-            preview: renderTemplate(p.body, ctx),
+            preview: withFooter(renderTemplate(p.body, ctx)),
           }))),
     ],
     variables: TEMPLATE_VARIABLES,
+    footer: WHATSAPP_FOOTER,
     connection: { status: status.status, phone: status.phone, sentToday: status.sentToday, dailyLimit: status.dailyLimit, queued: status.queued },
   });
 });

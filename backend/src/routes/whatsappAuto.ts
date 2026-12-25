@@ -5,7 +5,7 @@ import { WhatsAppAutoReply, WhatsAppMessage, AUTO_MESSAGE_KINDS } from "../model
 import { Business } from "../models/Business";
 import { BusinessProject } from "../models/BusinessProject";
 import { whatsappManager } from "../services/whatsapp/sessionManager";
-import { TEMPLATE_VARIABLES, renderTemplate } from "../services/whatsapp/template";
+import { TEMPLATE_VARIABLES, WHATSAPP_FOOTER, renderTemplate, withFooter } from "../services/whatsapp/template";
 import {
   DEFAULT_QUICK_REPLIES,
   DEFAULT_WELCOME_BODY,
@@ -64,11 +64,12 @@ r.get("/settings", auth, roles("ADMIN", "MANAGER", "BUSINESS"), async (req, res)
     whatsappEnabledOnServer: env.WA_ENABLED,
     connected: whatsappManager.isConnected(businessId),
     variables: TEMPLATE_VARIABLES,
+    footer: WHATSAPP_FOOTER,
     defaults: { welcomeBody: DEFAULT_WELCOME_BODY, quickReplies: DEFAULT_QUICK_REPLIES },
     preview: {
-      welcome: renderWelcome(config, ctx),
+      welcome: withFooter(renderWelcome(config, ctx)),
       menu: config.quickRepliesEnabled ? quickReplyMenu(config.quickReplies) : "",
-      replies: config.quickReplies.map((o) => ({ key: o.key, label: o.label, text: renderTemplate(o.reply, ctx), sendBrochure: o.sendBrochure, notifySales: o.notifySales })),
+      replies: config.quickReplies.map((o) => ({ key: o.key, label: o.label, text: withFooter(renderTemplate(o.reply, ctx)), sendBrochure: o.sendBrochure, notifySales: o.notifySales })),
       projectName: (project as any)?.name || null,
     },
     stats: { welcomesSent7d: welcomes, quickRepliesSent7d: quickReplies, queued, failed7d: failed },

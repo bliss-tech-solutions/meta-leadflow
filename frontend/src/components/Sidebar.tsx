@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import Image from "next/image";
 import { usePathname } from "next/navigation";
 import {
   LayoutDashboard,
@@ -22,7 +21,9 @@ import {
   IndianRupee,
   type LucideIcon,
 } from "lucide-react";
-import { getUser, logout } from "../lib/auth";
+import { useEffect, useState } from "react";
+import { getUser, logout, saveSession, SESSION_EVENT } from "../lib/auth";
+import { api } from "../lib/api";
 import { useNav } from "../lib/nav";
 import { navForRole } from "../lib/access";
 import WhatsAppIcon from "./WhatsAppIcon";
@@ -47,8 +48,29 @@ const ICONS: Record<string, LucideIcon | typeof WhatsAppIcon> = {
 
 export default function Sidebar() {
   const path = usePathname();
-  const user = getUser();
+  const [user, setUser] = useState(() => getUser());
+  const [photoFailed, setPhotoFailed] = useState(false);
   const { mobileOpen, setMobileOpen } = useNav();
+
+  // Stored photo links are signed and expire: fetch a fresh one, and follow profile changes.
+  useEffect(() => {
+    const sync = () => {
+      setUser(getUser());
+      setPhotoFailed(false);
+    };
+    window.addEventListener(SESSION_EVENT, sync);
+    api("/users/me")
+      .then((d) => {
+        const current = getUser();
+        if (!current || !d?.user) return;
+        const fresh = d.user.profilePhotoUrl || undefined;
+        if (fresh !== current.profilePhotoUrl || d.user.name !== current.name) {
+          saveSession(localStorage.getItem("leadflow_token") || "", { ...current, name: d.user.name, profilePhotoUrl: fresh });
+        }
+      })
+      .catch(() => undefined);
+    return () => window.removeEventListener(SESSION_EVENT, sync);
+  }, []);
   const items = navForRole(user?.role);
 
   let lastSection: string | undefined;
@@ -115,13 +137,15 @@ export default function Sidebar() {
 
         <div className="mt-3 flex shrink-0 items-center justify-between gap-2 border-t border-slate-800/80 px-1 pt-3">
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            {user?.profilePhotoUrl ? (
+            {user?.profilePhotoUrl && !photoFailed ? (
               <div className="grid h-9 w-9 shrink-0 place-items-center overflow-hidden rounded-full bg-slate-800">
-                <Image
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
                   src={user.profilePhotoUrl}
                   alt={user.name || "User profile"}
                   height={36}
                   width={36}
+                  onError={() => setPhotoFailed(true)}
                   className="h-9 w-9 shrink-0 rounded-full border-2 border-indigo-600 bg-indigo-100 object-cover object-center shadow-sm"
                 />
               </div>

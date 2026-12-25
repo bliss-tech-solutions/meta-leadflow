@@ -9,9 +9,13 @@ export type User = {
   businessProject?: string | { _id: string; name: string; stage?: string; developerGroup?: string; reraNumber?: string };
 };
 
+export const SESSION_EVENT = "leadflow:session";
+
 export function saveSession(token: string, user: User) {
   localStorage.setItem("leadflow_token", token);
   localStorage.setItem("leadflow_user", JSON.stringify(user));
+  // Let the sidebar / top bar pick up a new name or photo immediately.
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(SESSION_EVENT));
 }
 
 export function getUser(): User | null {

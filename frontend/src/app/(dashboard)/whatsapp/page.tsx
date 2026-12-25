@@ -29,6 +29,7 @@ import { api } from "../../../lib/api";
 import { getUser } from "../../../lib/auth";
 import { socket } from "../../../lib/socket";
 import WhatsAppAutoReplyCard from "../../../components/WhatsAppAutoReplyCard";
+import { withFooter } from "../../../lib/whatsappFooter";
 
 type Status = {
   enabled: boolean;
@@ -67,8 +68,9 @@ const SAMPLE_VALUES: Record<string, string> = {
   sales_name: "Rahul",
 };
 
+/** Template with sample values, as the lead will see it (including the fixed TBS footer). */
 function samplePreview(body: string) {
-  return body.replace(/\{\{\s*([a-z_]+)\s*\}\}/gi, (_m, key: string) => SAMPLE_VALUES[key.toLowerCase()] ?? "");
+  return withFooter(body.replace(/\{\{\s*([a-z_]+)\s*\}\}/gi, (_m, key: string) => SAMPLE_VALUES[key.toLowerCase()] ?? ""));
 }
 
 export default function WhatsAppPage() {

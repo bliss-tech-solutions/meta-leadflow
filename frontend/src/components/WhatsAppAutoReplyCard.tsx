@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Bell, FileText, Loader2, MessageSquareReply, Plus, RotateCcw, Trash2, Zap } from "lucide-react";
 import { btn, field } from "./Modal";
+import WhatsAppFooterNote from "./WhatsAppFooterNote";
 import { api } from "../lib/api";
 
 type Option = { key: string; label: string; reply: string; sendBrochure: boolean; notifySales: boolean };
@@ -141,6 +142,7 @@ export default function WhatsAppAutoReplyCard({ businessId }: { businessId?: str
                   maxLength={3000}
                 />
               </label>
+              <WhatsAppFooterNote />
               <div className="flex flex-wrap gap-1">
                 {(data.variables || []).map((v: any) => (
                   <button

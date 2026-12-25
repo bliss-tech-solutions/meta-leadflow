@@ -45,3 +45,17 @@ describe("renderWelcome", () => {
     expect(quickReplyMenu(DEFAULT_QUICK_REPLIES.slice(0, 2))).toBe("Reply with a number:\n1️⃣ Brochure & price list\n2️⃣ Book a site visit");
   });
 });
+
+import { WHATSAPP_FOOTER, withFooter } from "../src/services/whatsapp/template";
+
+describe("withFooter", () => {
+  it("appends the fixed TBS footer with the website link", () => {
+    expect(withFooter("Hello")).toBe(`Hello\n\n${WHATSAPP_FOOTER}`);
+    expect(WHATSAPP_FOOTER).toContain("TBS");
+    expect(WHATSAPP_FOOTER).toContain("https://www.blisssolution.in");
+  });
+  it("is idempotent and works for empty bodies", () => {
+    expect(withFooter(withFooter("Hi"))).toBe(withFooter("Hi"));
+    expect(withFooter("")).toBe(WHATSAPP_FOOTER);
+  });
+});

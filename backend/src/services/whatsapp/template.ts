@@ -54,6 +54,20 @@ export function renderTemplate(body: string, ctx: TemplateContext): string {
     .trim();
 }
 
+/**
+ * Fixed footer on every WhatsApp message sent for a business. It is appended by the
+ * server when the message is sent, so it cannot be removed or edited in a template.
+ */
+export const WHATSAPP_FOOTER_URL = "https://www.blisssolution.in";
+export const WHATSAPP_FOOTER = `— Powered by *TBS* · ${WHATSAPP_FOOTER_URL}`;
+
+/** Append the fixed TBS footer (idempotent). */
+export function withFooter(text: string | null | undefined): string {
+  const body = String(text || "").trim();
+  if (body.endsWith(WHATSAPP_FOOTER)) return body;
+  return body ? `${body}\n\n${WHATSAPP_FOOTER}` : WHATSAPP_FOOTER;
+}
+
 export const DEFAULT_TEMPLATE_BODY = `Hi {{first_name}} 👋
 
 Thank you for your interest in *{{project}}* by {{business}}.

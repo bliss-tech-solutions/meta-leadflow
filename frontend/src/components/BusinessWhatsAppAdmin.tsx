@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Loader2, Pencil, Plus, Settings2, Sparkles, Star, Trash2 } from "lucide-react";
 import Modal, { btn, field } from "./Modal";
 import WhatsAppIcon from "./WhatsAppIcon";
+import WhatsAppFooterNote from "./WhatsAppFooterNote";
 import { api } from "../lib/api";
 
 type Template = { _id: string; name: string; body: string; isDefault?: boolean };
@@ -216,6 +217,7 @@ export default function BusinessWhatsAppAdmin({ businessId }: { businessId: stri
               ))}
             </div>
             <textarea value={editing.body} onChange={(e) => setEditing({ ...editing, body: e.target.value })} rows={12} maxLength={4000} className="w-full rounded-xl border border-slate-200 bg-[#f0fdf4] p-3 text-sm outline-none focus:border-emerald-500" />
+            <WhatsAppFooterNote className="mt-2" />
             <label className="flex items-center gap-2 text-xs text-slate-700">
               <input type="checkbox" checked={Boolean(editing.isDefault)} onChange={(e) => setEditing({ ...editing, isDefault: e.target.checked })} className="h-4 w-4 accent-amber-500" />
               Use as the default template
