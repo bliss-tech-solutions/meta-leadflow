@@ -57,31 +57,40 @@ export const useAuth = create<AuthState>((set, get) => ({
       set({ status: "signedOut", user: null, biometricEnabled });
       return;
     }
-    let user: User = JSON.parse(storedUser);
-    try {
-      const ok = await refreshSession();
-      if (!ok) {
-        await SecureStore.deleteItemAsync(USER_KEY);
-        set({ status: "signedOut", user: null, biometricEnabled });
-        return;
-      }
-      const me = await api<{ user: any }>("/auth/me");
-      user = {
-        ...user,
-        name: me.user.name,
-        role: me.user.role,
-        profilePhotoUrl: me.user.profilePhotoUrl,
-        business: me.user.business?._id || me.user.business,
-      };
-      await saveUser(user);
-    } catch (e) {
-      // Offline: continue with cached profile; the API refreshes when back online.
-      if (!(e instanceof ApiError && e.isNetwork)) {
-        set({ status: "signedOut", user: null, biometricEnabled });
-        return;
-      }
-    }
+    const user: User = JSON.parse(storedUser);
+    // Open the app immediately with the cached profile; don't keep the splash screen
+    // up while a (possibly cold) server answers. The session is verified below.
     set({ user, biometricEnabled, status: biometricEnabled ? "locked" : "signedIn" });
+
+    void (async () => {
+      try {
+        const ok = await refreshSession();
+        if (!ok) {
+          // Only a rejected refresh token clears it; a server error (5xx) keeps the session.
+          if (!(await tokenStore.getRefresh())) {
+            await SecureStore.deleteItemAsync(USER_KEY);
+            set({ status: "signedOut", user: null });
+          }
+          return;
+        }
+        const me = await api<{ user: any }>("/auth/me");
+        const fresh: User = {
+          ...(get().user || user),
+          name: me.user.name,
+          role: me.user.role,
+          profilePhotoUrl: me.user.profilePhotoUrl,
+          business: me.user.business?._id || me.user.business,
+        };
+        await saveUser(fresh);
+        if (get().status !== "signedOut") set({ user: fresh });
+      } catch (e) {
+        // Offline / server unreachable: keep working with the cached profile.
+        if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
+          await SecureStore.deleteItemAsync(USER_KEY);
+          set({ status: "signedOut", user: null });
+        }
+      }
+    })();
   },
 
   login: async (email, password) => {

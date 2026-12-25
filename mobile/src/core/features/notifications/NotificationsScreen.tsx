@@ -1,4 +1,4 @@
-import { useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { ActivityIndicator, Alert, FlatList, Pressable, Text, View, RefreshControl } from "react-native";
 import ReanimatedSwipeable, { SwipeDirection, type SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 import { router } from "expo-router";
@@ -158,14 +158,20 @@ export default function NotificationsScreen() {
     initialPageParam: "" as string,
     queryFn: ({ pageParam }) => get<Page>("/notifications", { cursor: pageParam || undefined, limit: PAGE_SIZE }),
     getNextPageParam: (last) => last.nextCursor || undefined,
-    // Reopening the screen shows the cached list instantly and refreshes in the background.
-    staleTime: 30_000,
+    // Show the cached list instantly, but always refresh it when the screen opens.
+    staleTime: 0,
+    refetchOnMount: "always",
   });
   const loadMore = () => {
     if (q.hasNextPage && !q.isFetchingNextPage) void q.fetchNextPage();
   };
   const items = (q.data?.pages.flatMap((p) => p.notifications) || []).filter((n) => !String(n.type || "").startsWith("SLA"));
   const unread = q.data?.pages[0]?.unreadCount || 0;
+
+  // One source of truth: the bell badge shows the same unread count as this list.
+  useEffect(() => {
+    if (q.data) qc.setQueryData(["notifications", "count"], (old: any) => ({ ...(old || {}), unreadCount: unread }));
+  }, [q.data, unread, qc]);
 
   // "New" (unread) first, then "Earlier" (read), newest first in each.
   const rows = useMemo<Row[]>(() => {

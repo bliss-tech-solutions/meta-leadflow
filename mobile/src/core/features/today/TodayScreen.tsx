@@ -1,5 +1,6 @@
+import { useCallback } from "react";
 import { Pressable, Text, View } from "react-native";
-import { router } from "expo-router";
+import { router, useFocusEffect } from "expo-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlarmClock, Bell, CalendarCheck2, CheckCircle2, Inbox, Phone, PhoneCall, Trophy } from "lucide-react-native";
 import { get, patch } from "../../api/client";
@@ -20,7 +21,20 @@ function greeting() {
 
 export function NotificationBell() {
   const { c } = useTheme();
-  const q = useQuery({ queryKey: ["notifications", "count"], queryFn: () => get<{ unreadCount: number }>("/notifications", { limit: 1 }), refetchInterval: 60_000 });
+  const q = useQuery({
+    queryKey: ["notifications", "count"],
+    queryFn: () => get<{ unreadCount: number }>("/notifications", { limit: 1 }),
+    refetchInterval: 60_000,
+    staleTime: 0,
+    refetchOnMount: "always",
+  });
+  // Re-check whenever the screen with the bell comes back into view (e.g. after the list).
+  useFocusEffect(
+    useCallback(() => {
+      void q.refetch();
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []),
+  );
   const n = q.data?.unreadCount || 0;
   return (
     <IconButton

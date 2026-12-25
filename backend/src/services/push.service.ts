@@ -145,21 +145,42 @@ export async function sendPushNotification(
   if (!messages.length) return;
 
   const { client } = await getExpo();
+
+  const handleTickets = async (chunk: ExpoPushMessage[], tickets: ExpoPushTicket[]) => {
+    for (let i = 0; i < tickets.length; i++) {
+      const ticket = tickets[i];
+      const token = String(chunk[i]?.to);
+      if (ticket.status === "ok") pendingReceipts.set(ticket.id, token);
+      else if (ticket.details?.error === "DeviceNotRegistered") {
+        await PushToken.updateMany({ token }, { $set: { isActive: false } });
+      } else {
+        logPushError("send", appByToken.get(token), ticket.details?.error, ticket.message);
+      }
+    }
+  };
+
   for (const chunk of client.chunkPushNotifications(messages)) {
     try {
-      const tickets: ExpoPushTicket[] = await client.sendPushNotificationsAsync(chunk);
-      for (let i = 0; i < tickets.length; i++) {
-        const ticket = tickets[i];
-        const token = String(chunk[i]?.to);
-        if (ticket.status === "ok") pendingReceipts.set(ticket.id, token);
-        else if (ticket.details?.error === "DeviceNotRegistered") {
-          await PushToken.updateMany({ token }, { $set: { isActive: false } });
-        } else {
-          logPushError("send", appByToken.get(token), ticket.details?.error, ticket.message);
-        }
-      }
+      await handleTickets(chunk, await client.sendPushNotificationsAsync(chunk));
     } catch (error: any) {
-      logger.error("[push] send failed", { error: error?.message });
+      // Expo rejects a whole request whose tokens belong to different EAS projects
+      // (e.g. phones on the old and the new app build). Re-send one request per project.
+      if (error?.code === "PUSH_TOO_MANY_EXPERIENCE_IDS" && error?.details && typeof error.details === "object") {
+        const groups = Object.values(error.details as Record<string, string[]>);
+        logger.warn("[push] tokens span several Expo projects; sending per project", { projects: Object.keys(error.details) });
+        for (const tokensOfProject of groups) {
+          const set = new Set(tokensOfProject);
+          const sub = chunk.filter((m) => set.has(String(m.to)));
+          if (!sub.length) continue;
+          try {
+            await handleTickets(sub, await client.sendPushNotificationsAsync(sub));
+          } catch (inner: any) {
+            logger.error("[push] send failed", { error: inner?.message, code: inner?.code });
+          }
+        }
+      } else {
+        logger.error("[push] send failed", { error: error?.message, code: error?.code });
+      }
     }
   }
 }
