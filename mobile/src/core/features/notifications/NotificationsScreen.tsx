@@ -1,17 +1,17 @@
-import { useRef } from "react";
+import { useMemo, useRef } from "react";
 import { Alert, Pressable, Text, View, RefreshControl } from "react-native";
 import ReanimatedSwipeable, { SwipeDirection, type SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 import { router } from "expo-router";
+import * as Haptics from "expo-haptics";
 import { FlashList } from "@shopify/flash-list";
 import { useInfiniteQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { AlarmClock, AtSign, Bell, Check, CheckCheck, PhoneCall, Timer, Trash2, UserPlus } from "lucide-react-native";
+import { AlarmClock, AtSign, Bell, CheckCheck, ChevronLeft, MailOpen, PhoneCall, Timer, Trash2, UserPlus } from "lucide-react-native";
 import { del, get, patch } from "../../api/client";
+import { Button, EmptyState, ErrorState, IconButton, ListSkeleton } from "../../ui";
 import { toast } from "../../ui/toast";
-import { Button, EmptyState, ErrorState, IconButton, ListSkeleton, cx } from "../../ui";
 import { useTheme } from "../../ui/theme";
 import { timeAgo } from "../../lib/leadMeta";
-import { ChevronLeft } from "lucide-react-native";
 
 function iconFor(type: string) {
   if (type.includes("LEAD")) return { Icon: UserPlus, color: "#4F46E5" };
@@ -23,43 +23,70 @@ function iconFor(type: string) {
 }
 
 type Page = { notifications: any[]; unreadCount: number; nextCursor: string | null };
-const LIST_KEY = ["notifications", "list"];
+type Row = { kind: "header"; key: string; title: string } | { kind: "item"; key: string; n: any };
 
-/** Swipe left = mark read, swipe right = delete. */
+const LIST_KEY = ["notifications", "list"];
+const ACTION_WIDTH = 88;
+
+function tap() {
+  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
+}
+
+/**
+ * iOS-style swipe row. Swipe left reveals "Read", swipe right reveals "Delete";
+ * swiping past the button runs the action. Buttons have a fixed width so the row
+ * snaps open cleanly (no spring-back).
+ */
 function SwipeRow({ n, onRead, onDelete, children }: { n: any; onRead: () => void; onDelete: () => void; children: React.ReactNode }) {
   const ref = useRef<SwipeableMethods>(null);
+  const unread = !n.readAt;
+
   return (
     <ReanimatedSwipeable
       ref={ref}
-      friction={1.6}
-      leftThreshold={70}
-      rightThreshold={70}
+      friction={1}
+      leftThreshold={ACTION_WIDTH / 2}
+      rightThreshold={ACTION_WIDTH / 2}
       overshootLeft={false}
       overshootRight={false}
-      containerStyle={{ marginBottom: 8, borderRadius: 16, overflow: "hidden" }}
-      // Shown when swiping right: delete.
+      dragOffsetFromLeft={12}
+      dragOffsetFromRight={12}
+      containerStyle={{ borderRadius: 16, overflow: "hidden", marginBottom: 8 }}
       renderLeftActions={() => (
-        <View className="flex-1 flex-row items-center rounded-2xl bg-rose-600 px-5">
+        <Pressable
+          onPress={onDelete}
+          accessibilityLabel="Delete notification"
+          style={{ width: ACTION_WIDTH }}
+          className="items-center justify-center bg-rose-600"
+        >
           <Trash2 size={20} color="#fff" />
-          <Text className="ml-2 font-semibold text-white">Delete</Text>
-        </View>
+          <Text className="mt-1 text-[12px] font-semibold text-white">Delete</Text>
+        </Pressable>
       )}
-      // Shown when swiping left: mark read (nothing to do if already read).
       renderRightActions={
-        n.readAt
-          ? undefined
-          : () => (
-              <View className="flex-1 flex-row items-center justify-end rounded-2xl bg-emerald-600 px-5">
-                <Text className="mr-2 font-semibold text-white">Mark read</Text>
-                <Check size={20} color="#fff" />
-              </View>
+        unread
+          ? () => (
+              <Pressable
+                onPress={() => {
+                  onRead();
+                  ref.current?.close();
+                }}
+                accessibilityLabel="Mark as read"
+                style={{ width: ACTION_WIDTH }}
+                className="items-center justify-center bg-indigo-600"
+              >
+                <MailOpen size={20} color="#fff" />
+                <Text className="mt-1 text-[12px] font-semibold text-white">Read</Text>
+              </Pressable>
             )
+          : undefined
       }
-      onSwipeableOpen={(direction) => {
+      onSwipeableWillOpen={(direction) => {
+        tap();
         if (direction === SwipeDirection.RIGHT) onDelete();
         else {
           onRead();
-          ref.current?.close();
+          setTimeout(() => ref.current?.close(), 180);
         }
       }}
     >
@@ -68,27 +95,82 @@ function SwipeRow({ n, onRead, onDelete, children }: { n: any; onRead: () => voi
   );
 }
 
+function NotificationCard({ n, onPress }: { n: any; onPress: () => void }) {
+  const unread = !n.readAt;
+  const { Icon, color } = iconFor(String(n.type));
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityState={{ selected: unread }}
+      className={
+        unread
+          ? "flex-row gap-3 bg-white p-3.5 active:bg-slate-50 dark:bg-slate-900 dark:active:bg-slate-800"
+          : "flex-row gap-3 bg-slate-100 p-3.5 active:bg-slate-200 dark:bg-[#111827] dark:active:bg-slate-800"
+      }
+    >
+      {/* Unread: colored accent bar on the left edge. */}
+      {unread ? <View className="absolute bottom-0 left-0 top-0 w-1" style={{ backgroundColor: color }} /> : null}
+      <View
+        className="h-10 w-10 items-center justify-center rounded-xl"
+        style={{ backgroundColor: unread ? `${color}1F` : "rgba(148,163,184,0.18)" }}
+      >
+        <Icon size={18} color={unread ? color : "#94A3B8"} />
+      </View>
+      <View className="flex-1">
+        <View className="flex-row items-center gap-2">
+          <Text
+            className={
+              unread
+                ? "flex-1 text-[14px] font-bold text-slate-900 dark:text-white"
+                : "flex-1 text-[14px] font-medium text-slate-500 dark:text-slate-400"
+            }
+            numberOfLines={1}
+          >
+            {n.title}
+          </Text>
+          <Text className={unread ? "text-[11px] font-semibold text-indigo-600 dark:text-indigo-400" : "text-[11px] text-slate-400"}>
+            {timeAgo(n.createdAt)}
+          </Text>
+          {unread ? <View className="h-2.5 w-2.5 rounded-full bg-indigo-600" /> : null}
+        </View>
+        <Text
+          className={
+            unread
+              ? "mt-0.5 text-[13px] leading-5 text-slate-700 dark:text-slate-200"
+              : "mt-0.5 text-[13px] leading-5 text-slate-400 dark:text-slate-500"
+          }
+          numberOfLines={unread ? 3 : 2}
+        >
+          {n.message}
+        </Text>
+      </View>
+    </Pressable>
+  );
+}
+
 export default function NotificationsScreen() {
   const insets = useSafeAreaInsets();
   const { c } = useTheme();
   const qc = useQueryClient();
   const q = useInfiniteQuery({
-    queryKey: ["notifications", "list"],
+    queryKey: LIST_KEY,
     initialPageParam: "" as string,
-    queryFn: ({ pageParam }) => get<{ notifications: any[]; unreadCount: number; nextCursor: string | null }>("/notifications", { cursor: pageParam || undefined, limit: 30 }),
+    queryFn: ({ pageParam }) => get<Page>("/notifications", { cursor: pageParam || undefined, limit: 30 }),
     getNextPageParam: (last) => last.nextCursor || undefined,
   });
-  const items = (q.data?.pages.flatMap((p) => p.notifications) || []).filter(
-    (n) => !String(n.type || "").startsWith("SLA"),
-  );
+  const items = (q.data?.pages.flatMap((p) => p.notifications) || []).filter((n) => !String(n.type || "").startsWith("SLA"));
   const unread = q.data?.pages[0]?.unreadCount || 0;
 
-  async function open(n: any) {
-    if (!n.readAt) {
-      patch(`/notifications/${n._id}/read`).then(() => qc.invalidateQueries({ queryKey: ["notifications"] })).catch(() => undefined);
-    }
-    if (n.entityType === "Lead" && n.entityId) router.push(`/leads/${n.entityId}`);
-  }
+  // "New" (unread) first, then "Earlier" (read), newest first in each.
+  const rows = useMemo<Row[]>(() => {
+    const fresh = items.filter((n) => !n.readAt);
+    const seen = items.filter((n) => n.readAt);
+    const out: Row[] = [];
+    if (fresh.length) out.push({ kind: "header", key: "h-new", title: `New · ${fresh.length}` }, ...fresh.map((n) => ({ kind: "item" as const, key: n._id, n })));
+    if (seen.length) out.push({ kind: "header", key: "h-earlier", title: "Earlier" }, ...seen.map((n) => ({ kind: "item" as const, key: n._id, n })));
+    return out;
+  }, [items]);
 
   /** Update the cached list immediately, then sync with the server. */
   function editCache(fn: (list: any[]) => any[], unreadDelta = 0) {
@@ -105,17 +187,28 @@ export default function NotificationsScreen() {
         : old,
     );
   }
-  const refresh = () => qc.invalidateQueries({ queryKey: ["notifications"] });
+  // Refresh the badge counts elsewhere without refetching this list (it is already up to date).
+  const syncBadges = () => qc.invalidateQueries({ queryKey: ["notifications"], predicate: (query) => query.queryKey[1] !== "list" });
 
   function markRead(n: any) {
     if (n.readAt) return;
     editCache((list) => list.map((x) => (x._id === n._id ? { ...x, readAt: new Date().toISOString() } : x)), -1);
-    patch(`/notifications/${n._id}/read`).catch(() => toast.error("Couldn't mark as read")).finally(refresh);
+    patch(`/notifications/${n._id}/read`)
+      .then(syncBadges)
+      .catch((e: any) => {
+        toast.error("Couldn't mark as read", e?.message);
+        q.refetch();
+      });
   }
 
   function remove(n: any) {
     editCache((list) => list.filter((x) => x._id !== n._id), n.readAt ? 0 : -1);
-    del(`/notifications/${n._id}`).catch(() => toast.error("Couldn't delete notification")).finally(refresh);
+    del(`/notifications/${n._id}`)
+      .then(syncBadges)
+      .catch((e: any) => {
+        toast.error("Couldn't delete notification", e?.message);
+        q.refetch();
+      });
   }
 
   function clearAll() {
@@ -127,16 +220,27 @@ export default function NotificationsScreen() {
         onPress: () => {
           editCache(() => [], -Number.MAX_SAFE_INTEGER);
           del("/notifications/all")
-            .then(() => toast.success("Notifications cleared"))
-            .catch(() => toast.error("Couldn't delete notifications"))
-            .finally(refresh);
+            .then(() => {
+              toast.success("Notifications cleared");
+              syncBadges();
+            })
+            .catch((e: any) => {
+              toast.error("Couldn't delete notifications", e?.message);
+              q.refetch();
+            });
         },
       },
     ]);
   }
 
+  function open(n: any) {
+    markRead(n);
+    if (n.entityType === "Lead" && n.entityId) router.push(`/leads/${n.entityId}`);
+  }
+
   async function readAll() {
-    await patch("/notifications/read-all").catch(() => undefined);
+    editCache((list) => list.map((x) => (x.readAt ? x : { ...x, readAt: new Date().toISOString() })), -Number.MAX_SAFE_INTEGER);
+    await patch("/notifications/read-all").catch((e: any) => toast.error("Couldn't mark all as read", e?.message));
     qc.invalidateQueries({ queryKey: ["notifications"] });
   }
 
@@ -154,33 +258,23 @@ export default function NotificationsScreen() {
         <ErrorState error={q.error} onRetry={() => q.refetch()} />
       ) : (
         <FlashList
-          data={items}
-          keyExtractor={(n) => n._id}
+          data={rows}
+          keyExtractor={(r) => r.key}
+          getItemType={(r) => r.kind}
           contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: insets.bottom + 124 }}
           refreshControl={<RefreshControl refreshing={q.isRefetching && !q.isFetchingNextPage} onRefresh={() => void q.refetch()} tintColor={c.brand} />}
           onEndReached={() => q.hasNextPage && !q.isFetchingNextPage && q.fetchNextPage()}
-          ListHeaderComponent={items.length ? <Text className="mb-2 text-center text-[11px] text-slate-400">Swipe left to mark read · swipe right to delete</Text> : null}
+          ListHeaderComponent={items.length ? <Text className="mb-1 text-center text-[11px] text-slate-400">Swipe left to mark read · swipe right to delete</Text> : null}
           ListEmptyComponent={<EmptyState title="You're all caught up" message="New leads, reminders and mentions will show up here." icon={<Bell size={28} color={c.faint} />} />}
-          renderItem={({ item: n }) => {
-            const { Icon, color } = iconFor(String(n.type));
-            return (
-              <SwipeRow n={n} onRead={() => markRead(n)} onDelete={() => remove(n)}>
-              <Pressable onPress={() => open(n)} accessibilityRole="button" className={cx("flex-row gap-3 rounded-2xl border p-3.5 active:opacity-80", n.readAt ? "border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900" : "border-brand-200 bg-brand-50 dark:border-brand-900 dark:bg-[#1E1B4B]")}>
-                <View className="h-10 w-10 items-center justify-center rounded-xl" style={{ backgroundColor: `${color}1A` }}>
-                  <Icon size={18} color={color} />
-                </View>
-                <View className="flex-1">
-                  <View className="flex-row items-center gap-2">
-                    <Text className="flex-1 text-[14px] font-semibold text-slate-900 dark:text-white" numberOfLines={1}>{n.title}</Text>
-                    <Text className="text-[11px] text-slate-400">{timeAgo(n.createdAt)}</Text>
-                  </View>
-                  <Text className="mt-0.5 text-[13px] leading-5 text-slate-600 dark:text-slate-300" numberOfLines={3}>{n.message}</Text>
-                </View>
-                {!n.readAt ? <View className="mt-1.5 h-2 w-2 rounded-full bg-brand-600" /> : null}
-              </Pressable>
+          renderItem={({ item: r }) =>
+            r.kind === "header" ? (
+              <Text className="mb-2 mt-3 px-1 text-[12px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">{r.title}</Text>
+            ) : (
+              <SwipeRow n={r.n} onRead={() => markRead(r.n)} onDelete={() => remove(r.n)}>
+                <NotificationCard n={r.n} onPress={() => open(r.n)} />
               </SwipeRow>
-            );
-          }}
+            )
+          }
         />
       )}
     </View>

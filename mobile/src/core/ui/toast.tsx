@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { Pressable, Text, View } from "react-native";
-import Animated, { FadeInUp, FadeOutUp } from "react-native-reanimated";
+import Animated, { Easing, FadeOutUp, LinearTransition, SlideInUp } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Haptics from "expo-haptics";
 import { create } from "zustand";
@@ -43,6 +43,12 @@ export const toast = {
 
 const ICON = { info: BellRing, success: CheckCircle2, warn: AlertTriangle, error: XCircle };
 const ACCENT = { info: "#4F46E5", success: "#16A34A", warn: "#D97706", error: "#E11D48" };
+const LABEL = { info: "LeadFlow", success: "Done", warn: "Attention", error: "Error" };
+
+// iOS-style banner motion: a smooth ease-out slide, no spring/bounce.
+const ENTER = SlideInUp.duration(320).easing(Easing.out(Easing.cubic));
+const EXIT = FadeOutUp.duration(200).easing(Easing.in(Easing.quad));
+const MOVE = LinearTransition.duration(220).easing(Easing.out(Easing.quad));
 
 /** Mounted once at the root of each app. */
 export function Toaster() {
@@ -56,24 +62,29 @@ export function Toaster() {
       {items.map((t) => {
         const Icon = ICON[t.tone];
         return (
-          <Animated.View key={t.id} entering={FadeInUp.springify().damping(18)} exiting={FadeOutUp}>
+          <Animated.View key={t.id} entering={ENTER} exiting={EXIT} layout={MOVE}>
             <Pressable
               accessibilityRole="alert"
               onPress={() => {
                 dismiss(t.id);
                 t.onPress?.();
               }}
-              className="mb-2 flex-row items-start gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-lg dark:border-slate-700 dark:bg-slate-900"
+              style={{ shadowColor: "#0F172A", shadowOpacity: 0.12, shadowRadius: 18, shadowOffset: { width: 0, height: 6 }, elevation: 6 }}
+              className="mb-2 flex-row items-center gap-3 rounded-[22px] border border-slate-200/70 bg-white/95 px-3.5 py-3 active:opacity-90 dark:border-slate-700/70 dark:bg-slate-800/95"
             >
-              <View className="h-9 w-9 items-center justify-center rounded-xl" style={{ backgroundColor: `${ACCENT[t.tone]}1A` }}>
-                <Icon size={18} color={ACCENT[t.tone]} />
+              <View className="h-10 w-10 items-center justify-center rounded-[11px]" style={{ backgroundColor: ACCENT[t.tone] }}>
+                <Icon size={20} color="#fff" />
               </View>
               <View className="flex-1">
-                <Text className="text-sm font-semibold text-slate-900 dark:text-slate-100" numberOfLines={1}>
+                <View className="flex-row items-center">
+                  <Text className="flex-1 text-[11px] font-medium uppercase tracking-wide text-slate-400">{LABEL[t.tone]}</Text>
+                  <Text className="text-[11px] text-slate-400">now</Text>
+                </View>
+                <Text className="mt-0.5 text-[15px] font-semibold text-slate-900 dark:text-white" numberOfLines={1}>
                   {t.title}
                 </Text>
                 {t.message ? (
-                  <Text className="mt-0.5 text-xs text-slate-500 dark:text-slate-400" numberOfLines={2}>
+                  <Text className="text-[13px] leading-[18px] text-slate-600 dark:text-slate-300" numberOfLines={2}>
                     {t.message}
                   </Text>
                 ) : null}
