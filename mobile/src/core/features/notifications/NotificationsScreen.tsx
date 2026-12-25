@@ -1,9 +1,8 @@
 import { useMemo, useRef } from "react";
-import { Alert, Pressable, Text, View, RefreshControl } from "react-native";
+import { ActivityIndicator, Alert, FlatList, Pressable, Text, View, RefreshControl } from "react-native";
 import ReanimatedSwipeable, { SwipeDirection, type SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 import { router } from "expo-router";
 import * as Haptics from "expo-haptics";
-import { FlashList } from "@shopify/flash-list";
 import { useInfiniteQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AlarmClock, AtSign, Bell, CheckCheck, ChevronLeft, MailOpen, PhoneCall, Timer, Trash2, UserPlus } from "lucide-react-native";
@@ -27,6 +26,7 @@ type Row = { kind: "header"; key: string; title: string } | { kind: "item"; key:
 
 const LIST_KEY = ["notifications", "list"];
 const ACTION_WIDTH = 88;
+const PAGE_SIZE = 10;
 
 function tap() {
   Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
@@ -156,9 +156,14 @@ export default function NotificationsScreen() {
   const q = useInfiniteQuery({
     queryKey: LIST_KEY,
     initialPageParam: "" as string,
-    queryFn: ({ pageParam }) => get<Page>("/notifications", { cursor: pageParam || undefined, limit: 30 }),
+    queryFn: ({ pageParam }) => get<Page>("/notifications", { cursor: pageParam || undefined, limit: PAGE_SIZE }),
     getNextPageParam: (last) => last.nextCursor || undefined,
+    // Reopening the screen shows the cached list instantly and refreshes in the background.
+    staleTime: 30_000,
   });
+  const loadMore = () => {
+    if (q.hasNextPage && !q.isFetchingNextPage) void q.fetchNextPage();
+  };
   const items = (q.data?.pages.flatMap((p) => p.notifications) || []).filter((n) => !String(n.type || "").startsWith("SLA"));
   const unread = q.data?.pages[0]?.unreadCount || 0;
 
@@ -167,8 +172,8 @@ export default function NotificationsScreen() {
     const fresh = items.filter((n) => !n.readAt);
     const seen = items.filter((n) => n.readAt);
     const out: Row[] = [];
-    if (fresh.length) out.push({ kind: "header", key: "h-new", title: `New · ${fresh.length}` }, ...fresh.map((n) => ({ kind: "item" as const, key: n._id, n })));
-    if (seen.length) out.push({ kind: "header", key: "h-earlier", title: "Earlier" }, ...seen.map((n) => ({ kind: "item" as const, key: n._id, n })));
+    if (fresh.length) out.push({ kind: "header", key: "h-new", title: `New · ${fresh.length}` }, ...fresh.map((n) => ({ kind: "item" as const, key: `${n._id}:u`, n })));
+    if (seen.length) out.push({ kind: "header", key: "h-earlier", title: "Earlier" }, ...seen.map((n) => ({ kind: "item" as const, key: `${n._id}:r`, n })));
     return out;
   }, [items]);
 
@@ -257,14 +262,33 @@ export default function NotificationsScreen() {
       ) : q.error && !items.length ? (
         <ErrorState error={q.error} onRetry={() => q.refetch()} />
       ) : (
-        <FlashList
+        // FlatList (not FlashList): rows hold swipe state, and recycled rows would
+        // inherit another notification's open/closed position.
+        <FlatList
           data={rows}
           keyExtractor={(r) => r.key}
-          getItemType={(r) => r.kind}
+          initialNumToRender={PAGE_SIZE + 2}
+          windowSize={7}
+          removeClippedSubviews={false}
           contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: insets.bottom + 124 }}
           refreshControl={<RefreshControl refreshing={q.isRefetching && !q.isFetchingNextPage} onRefresh={() => void q.refetch()} tintColor={c.brand} />}
-          onEndReached={() => q.hasNextPage && !q.isFetchingNextPage && q.fetchNextPage()}
-          ListHeaderComponent={items.length ? <Text className="mb-1 text-center text-[11px] text-slate-400">Swipe left to mark read · swipe right to delete</Text> : null}
+          onEndReachedThreshold={0.4}
+          onEndReached={loadMore}
+          ListFooterComponent={
+            !items.length ? undefined : q.isFetchingNextPage ? (
+              <View className="flex-row items-center justify-center gap-2 py-4">
+                <ActivityIndicator size="small" color={c.brand} />
+                <Text className="text-[13px] text-slate-500">Loading more…</Text>
+              </View>
+            ) : q.hasNextPage ? (
+              <Pressable onPress={loadMore} accessibilityRole="button" className="my-2 items-center rounded-xl border border-slate-200 bg-white py-3 active:bg-slate-50 dark:border-slate-800 dark:bg-slate-900">
+                <Text className="text-[13px] font-semibold text-indigo-600 dark:text-indigo-400">See more</Text>
+              </Pressable>
+            ) : (
+              <Text className="py-4 text-center text-[12px] text-slate-400">No more notifications</Text>
+            )
+          }
+          ListHeaderComponent={items.length ? <Text className="mb-1 text-center text-[11px] text-slate-400">Swipe left to mark read · swipe right to delete</Text> : undefined}
           ListEmptyComponent={<EmptyState title="You're all caught up" message="New leads, reminders and mentions will show up here." icon={<Bell size={28} color={c.faint} />} />}
           renderItem={({ item: r }) =>
             r.kind === "header" ? (

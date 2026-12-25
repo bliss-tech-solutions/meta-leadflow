@@ -19,6 +19,11 @@ export async function connectDB(): Promise<typeof mongoose> {
     autoIndex: env.NODE_ENV !== "production",
   }).then((connection) => {
     logger.info("MongoDB connected", { database: connection.connection.name });
+    // autoIndex is off in production; make sure the hot notification-list index exists
+    // (idempotent, builds in the background, never blocks startup).
+    connection.models.Notification?.createIndexes().catch((error: unknown) =>
+      logger.warn("Notification index build failed", { error: error instanceof Error ? error.message : String(error) }),
+    );
     return connection;
   }).catch((error: unknown) => {
     connectionPromise = null;

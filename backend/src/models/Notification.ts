@@ -42,6 +42,8 @@ const schema = new Schema<INotification>(
 );
 
 schema.index({ user: 1, readAt: 1, createdAt: -1 });
+// The list endpoint pages newest-first by _id for one user.
+schema.index({ user: 1, _id: -1 });
 
 /*
  * Every stored notification is also delivered as a phone push (respecting the
