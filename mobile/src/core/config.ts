@@ -6,7 +6,7 @@ const extra = (Constants.expoConfig?.extra || {}) as { variant?: AppVariant; api
 
 export const APP_VARIANT: AppVariant = extra.variant === "admin" ? "admin" : "partner";
 export const CLIENT_APP = APP_VARIANT === "admin" ? "admin-app" : "partner-app";
-export const API_URL = String(process.env.EXPO_PUBLIC_API_URL || extra.apiUrl || "http://10.0.2.2:4000/api").replace(/\/+$/, "");
+export const API_URL = String(process.env.EXPO_PUBLIC_API_URL || extra.apiUrl || "https://meta-leadflow.onrender.com/api").replace(/\/+$/, "");
 export const SOCKET_URL = API_URL.replace(/\/api$/, "");
 export const APP_VERSION = Constants.expoConfig?.version || "1.0.0";
 export const EAS_PROJECT_ID: string | undefined =

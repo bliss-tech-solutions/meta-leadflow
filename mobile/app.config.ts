@@ -14,13 +14,24 @@ import type { ConfigContext, ExpoConfig } from "expo/config";
 type Variant = "admin" | "partner";
 const VARIANT: Variant = process.env.APP_VARIANT === "admin" ? "admin" : "partner";
 
+/**
+ * Defaults so a plain local run (`expo start`, `expo run:android`, `eas build --local`)
+ * talks to the production API and has the EAS project ids needed for push + updates.
+ * Override with EXPO_PUBLIC_API_URL / EAS_PROJECT_ID_* (e.g. http://10.0.2.2:4000/api for a local backend).
+ */
+const DEFAULT_API_URL = "https://meta-leadflow.onrender.com/api";
+const DEFAULT_PROJECT_IDS = {
+  partner: "81d74915-3475-42db-b513-006dd63beefa", // @theblisssolution/leadflow-partner
+  admin: "6feff246-3a6e-45b1-b875-6de712261ea3", // @theblisssolution/leadflow-admin
+};
+
 const VARIANTS: Record<Variant, { name: string; slug: string; scheme: string; bundleId: string; projectId?: string; color: string }> = {
   partner: {
     name: "LeadFlow Partner",
     slug: "leadflow-partner",
     scheme: "leadflow",
     bundleId: "com.leadflow.partner",
-    projectId: process.env.EAS_PROJECT_ID_PARTNER,
+    projectId: process.env.EAS_PROJECT_ID_PARTNER || DEFAULT_PROJECT_IDS.partner,
     color: "#4F46E5",
   },
   admin: {
@@ -28,7 +39,7 @@ const VARIANTS: Record<Variant, { name: string; slug: string; scheme: string; bu
     slug: "leadflow-admin",
     scheme: "leadflow-admin",
     bundleId: "com.leadflow.admin",
-    projectId: process.env.EAS_PROJECT_ID_ADMIN,
+    projectId: process.env.EAS_PROJECT_ID_ADMIN || DEFAULT_PROJECT_IDS.admin,
     color: "#0F172A",
   },
 };
@@ -115,7 +126,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   experiments: { typedRoutes: false },
   extra: {
     variant: VARIANT,
-    apiUrl: process.env.EXPO_PUBLIC_API_URL || "http://10.0.2.2:4000/api",
+    apiUrl: process.env.EXPO_PUBLIC_API_URL || DEFAULT_API_URL,
     eas: v.projectId ? { projectId: v.projectId } : undefined,
   },
   updates: v.projectId
