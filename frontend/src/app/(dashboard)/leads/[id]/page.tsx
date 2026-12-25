@@ -876,7 +876,7 @@ export default function LeadDetail() {
                     {m.documents?.length > 0 && <p className="mt-1 text-[10px] text-slate-500">📎 {m.documents.map((d: any) => d.name).join(", ")}</p>}
                     <div className="mt-1 flex items-center justify-between text-[10px] text-slate-400">
                       <span>
-                        {m.sentBy?.name} · {new Date(m.createdAt).toLocaleString()}
+                        {m.sentBy?.name || (m.kind === "AUTO_WELCOME" ? "Auto welcome" : m.kind === "QUICK_REPLY" ? "Auto quick reply" : "—")} · {new Date(m.createdAt).toLocaleString()}
                       </span>
                       <span
                         className={`inline-flex items-center gap-0.5 font-semibold ${

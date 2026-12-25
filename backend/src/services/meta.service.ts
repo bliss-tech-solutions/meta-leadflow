@@ -16,6 +16,8 @@ import { normalizePhone, phoneTail } from "../utils/phone";
 import { escapeRegex } from "../utils/regex";
 import { cleanMetaId, cleanMetaIdOrUndefined, cleanMetaPhone, metaIdVariants } from "../utils/metaId";
 import { refreshLeadScore } from "../utils/scoring";
+import { trackBackgroundTask } from "../utils/backgroundTasks";
+import { queueWelcomeForLead } from "./whatsapp/autoReply";
 
 /** Mask personal data before it reaches logs. */
 export function maskPII(value?: unknown) {
@@ -572,6 +574,10 @@ export async function ingestMetaLead(
   }
 
   void refreshLeadScore(lead.id);
+
+  // Instant WhatsApp "thank you" to the lead (only if the business turned it on).
+  // Queued in the background so the webhook answers Meta/LeadSync immediately.
+  void trackBackgroundTask(queueWelcomeForLead(lead.id));
 
   return {
     lead,

@@ -374,7 +374,7 @@ export default function LeadDetailScreen() {
               {wa.data.messages.slice(0, 3).map((m: any) => (
                 <Card key={m._id} className="mb-2 bg-emerald-50/60 dark:bg-emerald-950/40">
                   <Text className="text-[14px] text-slate-800 dark:text-slate-200" numberOfLines={3}>{m.body || "(documents)"}</Text>
-                  <Muted className="mt-1 text-xs">{m.sentBy?.name} · {timeAgo(m.createdAt)} · {String(m.status).toLowerCase()}</Muted>
+                  <Muted className="mt-1 text-xs">{m.sentBy?.name || (m.kind === "AUTO_WELCOME" ? "Auto welcome" : m.kind === "QUICK_REPLY" ? "Auto quick reply" : "—")} · {timeAgo(m.createdAt)} · {String(m.status).toLowerCase()}</Muted>
                 </Card>
               ))}
             </>

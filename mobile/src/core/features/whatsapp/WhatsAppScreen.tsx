@@ -658,7 +658,7 @@ export default function WhatsAppScreen({ businessId: propBusinessId }: { busines
                   {m.body || `${m.documents?.length || 0} document(s)`}
                 </Text>
                 <Muted className="mt-1 text-[11px]">
-                  {m.sentBy?.name || "System"} · {timeAgo(m.createdAt)}
+                  {m.sentBy?.name || (m.kind === "AUTO_WELCOME" ? "Auto welcome" : m.kind === "QUICK_REPLY" ? "Auto quick reply" : "—")} · {timeAgo(m.createdAt)}
                   {m.error ? ` · ${m.error}` : ""}
                 </Muted>
               </Card>

@@ -40,6 +40,7 @@ import { processWhatsAppQueue } from "./services/whatsapp/queue";
 import { processFollowupReminders } from "./services/followupReminder.service";
 import { startKeepAliveService } from "./services/keepAlive.service";
 import cronRoutes from "./routes/cron";
+import whatsappAutoRoutes from "./routes/whatsappAuto";
 import { flushBackgroundTasks, hasBackgroundTasks } from "./utils/backgroundTasks";
 
 import { Request, Response, NextFunction } from "express";
@@ -180,6 +181,7 @@ app.use("/api/spend", spendRoutes);
 app.use("/api/reports", reportsRoutes);
 app.use("/api/app", appConfigRoutes);
 app.use("/api/cron", cronRoutes);
+app.use("/api/whatsapp-auto", whatsappAutoRoutes);
 app.get("/api/meta-data/cities", metaDataCitiesHandler);
 
 // 404
@@ -276,7 +278,9 @@ function startJobs() {
 
   // WhatsApp: restore linked devices, then drain the send queue.
   void whatsappManager.restoreAll();
-  timers.push(every("whatsapp-queue", 3_000, () => processWhatsAppQueue(io)));
+  timers.push(every("whatsapp-queue", 3_000, () => processWhatsAppQueue(io, "manual")));
+  // Separate fast lane for the instant welcome + quick replies.
+  timers.push(every("whatsapp-auto-queue", 1_000, () => processWhatsAppQueue(io, "auto")));
 }
 
 process.on("unhandledRejection", (reason: any) => {

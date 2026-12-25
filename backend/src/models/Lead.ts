@@ -52,6 +52,8 @@ export interface ILead extends Document {
   slaAlertedAt?: Date;
   slaEscalatedAt?: Date;
   lastWhatsAppAt?: Date;
+  /** Last time the lead wrote to the business on WhatsApp. */
+  lastWhatsAppReplyAt?: Date;
   deliveryStatus: "RELEASED" | "HELD";
   heldUntil?: Date;
   city?: City;
@@ -150,6 +152,7 @@ const schema = new Schema<ILead>(
     slaAlertedAt: Date,
     slaEscalatedAt: Date,
     lastWhatsAppAt: Date,
+    lastWhatsAppReplyAt: Date,
     deliveryStatus: {
       type: String,
       enum: ["RELEASED", "HELD"],

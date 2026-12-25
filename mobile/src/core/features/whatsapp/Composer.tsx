@@ -190,7 +190,7 @@ export function WhatsAppComposer() {
                   <View key={m._id} className="mb-2 rounded-xl bg-slate-50 p-3 dark:bg-slate-800">
                     <Text className="text-[13px] text-slate-700 dark:text-slate-300" numberOfLines={3}>{m.body || "(documents)"}</Text>
                     <View className="mt-1.5 flex-row items-center justify-between">
-                      <Text className="text-[11px] text-slate-400">{m.sentBy?.name} · {formatDateTime(m.createdAt)}</Text>
+                      <Text className="text-[11px] text-slate-400">{m.sentBy?.name || (m.kind === "AUTO_WELCOME" ? "Auto welcome" : m.kind === "QUICK_REPLY" ? "Auto quick reply" : "—")} · {formatDateTime(m.createdAt)}</Text>
                       <View className="flex-row items-center gap-1">
                         <Icon size={13} color={m.status === "READ" ? "#0284C7" : m.status === "FAILED" ? "#E11D48" : "#94A3B8"} />
                         <Text className="text-[11px] text-slate-500">{m.status.toLowerCase()}</Text>

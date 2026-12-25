@@ -28,6 +28,7 @@ import WhatsAppIcon from "../../../components/WhatsAppIcon";
 import { api } from "../../../lib/api";
 import { getUser } from "../../../lib/auth";
 import { socket } from "../../../lib/socket";
+import WhatsAppAutoReplyCard from "../../../components/WhatsAppAutoReplyCard";
 
 type Status = {
   enabled: boolean;
@@ -355,6 +356,8 @@ export default function WhatsAppPage() {
         <p className="mt-3 text-[11px] text-slate-400">Need a new template or a wording change? Ask your LeadFlow admin.</p>
       </section>
 
+      {user?.role === "BUSINESS" && <WhatsAppAutoReplyCard />}
+
       <div className="grid gap-5 xl:grid-cols-2">
         {/* Team & automation settings */}
         <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
@@ -417,7 +420,7 @@ export default function WhatsAppPage() {
                     </div>
                     <p className="truncate text-xs text-slate-500">{m.body || `${m.documents?.length || 0} document(s)`}</p>
                     <span className="text-[10px] text-slate-400">
-                      {m.sentBy?.name} · {m.status.toLowerCase()}
+                      {m.sentBy?.name || (m.kind === "AUTO_WELCOME" ? "Auto welcome" : m.kind === "QUICK_REPLY" ? "Auto quick reply" : "—")} · {m.status.toLowerCase()}
                       {m.error ? ` · ${m.error}` : ""}
                     </span>
                   </div>

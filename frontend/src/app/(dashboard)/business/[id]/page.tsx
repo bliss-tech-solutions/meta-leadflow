@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import BusinessWhatsAppAdmin from "../../../../components/BusinessWhatsAppAdmin";
+import WhatsAppAutoReplyCard from "../../../../components/WhatsAppAutoReplyCard";
 import Topbar from "../../../../components/Topbar";
 import { api } from "../../../../lib/api";
 import { getUser, isAuthError } from "../../../../lib/auth";
@@ -1210,6 +1211,7 @@ export default function BusinessDetailPage() {
       </section>
 
       {isAdmin && businessId && <BusinessWhatsAppAdmin businessId={String(businessId)} />}
+      {isAdmin && businessId && <WhatsAppAutoReplyCard businessId={String(businessId)} />}
 
       {/* MODAL: ADD PROJECT */}
       {openAddProject && (

@@ -29,7 +29,7 @@ const INVALIDATE: Record<string, string[][]> = {
 };
 
 /** Notification types worth an in-app toast when they arrive by polling. */
-const LEAD_ALERT_TYPES = new Set(["NEW_LEAD", "LEAD_ASSIGNED", "LEAD_RELEASED", "HELD_LEAD_RELEASED", "FOLLOWUP_REMINDER", "FOLLOWUP_DUE_SOON"]);
+const LEAD_ALERT_TYPES = new Set(["NEW_LEAD", "LEAD_ASSIGNED", "LEAD_RELEASED", "HELD_LEAD_RELEASED", "FOLLOWUP_REMINDER", "FOLLOWUP_DUE_SOON", "WHATSAPP_QUICK_REPLY"]);
 const POLL_MS = 20_000;
 
 type PolledNotification = { _id: string; type: string; title: string; message?: string; entityType?: string; entityId?: string; createdAt: string };

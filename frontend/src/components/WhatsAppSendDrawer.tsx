@@ -303,7 +303,7 @@ export default function WhatsAppSendDrawer({ leadId, onClose, onSent }: Props) {
                           )}
                           <div className="mt-1.5 flex items-center justify-between text-[10px] text-slate-400">
                             <span>
-                              {m.sentBy?.name || "—"} · {new Date(m.createdAt).toLocaleString()}
+                              {m.sentBy?.name || (m.kind === "AUTO_WELCOME" ? "Auto welcome" : m.kind === "QUICK_REPLY" ? "Auto quick reply" : "—")} · {new Date(m.createdAt).toLocaleString()}
                             </span>
                             <span className={`inline-flex items-center gap-1 font-semibold ${meta.tone}`}>
                               <meta.Icon size={12} className={m.status === "SENDING" ? "animate-spin" : ""} /> {meta.label}

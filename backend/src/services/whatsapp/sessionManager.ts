@@ -5,6 +5,7 @@ import { WhatsAppSession, WhatsAppMessage, WhatsAppSessionStatus } from "../../m
 import { User } from "../../models/User";
 import { Notification } from "../../models/Notification";
 import { useMongoAuthState } from "./authState";
+import { handleIncomingMessage } from "./autoReply";
 import { logger } from "../../config/logger";
 import { env } from "../../config/env";
 
@@ -261,6 +262,16 @@ class WhatsAppSessionManager {
             logger.error("[whatsapp] reconnect failed", { businessId, error: error?.message }),
           );
         }, delay);
+      }
+    });
+
+    // Incoming messages: a lead answering the instant-welcome menu gets a quick reply.
+    // Handled off the socket's event loop so a slow DB call never stalls WhatsApp.
+    sock.ev.on("messages.upsert", ({ messages, type }: any) => {
+      if (type !== "notify" || !Array.isArray(messages)) return;
+      for (const m of messages) {
+        if (m?.key?.fromMe) continue;
+        setImmediate(() => void handleIncomingMessage(businessId, m));
       }
     });
 

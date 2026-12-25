@@ -46,6 +46,8 @@ export function categorize(type: string): { category: PushCategory; channelId: s
   if (t.startsWith("FOLLOWUP")) return { category: "followup", channelId: "reminders", timeSensitive: true };
   if (t.startsWith("SLA")) return { category: "sla", channelId: "reminders", timeSensitive: true };
   if (t === "MENTION") return { category: "mention", channelId: "leads", timeSensitive: false };
+  // A lead asked for a call / site visit on WhatsApp: as urgent as a new lead.
+  if (t === "WHATSAPP_QUICK_REPLY") return { category: "whatsapp", channelId: "leads", timeSensitive: true };
   if (t.startsWith("WHATSAPP")) return { category: "whatsapp", channelId: "system", timeSensitive: false };
   if (t === "CALL_LOGGED") return { category: "activity", channelId: "system", timeSensitive: false };
   return { category: "system", channelId: "system", timeSensitive: false };
