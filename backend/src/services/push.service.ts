@@ -68,6 +68,17 @@ export async function registerPushToken(params: {
     throw Object.assign(new Error("Invalid Expo push token"), { statusCode: 400 });
   }
 
+  // Older app versions can send the same registration many times a second: nothing to update.
+  const recent = await PushToken.findOne({
+    user: userId,
+    token,
+    platform,
+    app,
+    isActive: true,
+    lastUsedAt: { $gte: new Date(Date.now() - 60_000) },
+  });
+  if (recent) return recent;
+
   await PushToken.deleteMany({ token, user: { $ne: userId } });
   const record = await PushToken.findOneAndUpdate(
     { user: userId, token },

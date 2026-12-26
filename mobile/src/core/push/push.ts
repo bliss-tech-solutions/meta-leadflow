@@ -17,6 +17,10 @@ const REFRESH_EVERY_MS = 6 * 60 * 60 * 1000;
 /** Retry delays after a failed registration (slow / cold-starting API, flaky network). */
 const RETRY_DELAYS_MS = [10_000, 30_000, 90_000];
 
+/** The phone's own (FCM / APNs) token last seen, and the registration using it. */
+let lastDeviceToken: string | null = null;
+let registering: Promise<unknown> | null = null;
+
 export { IS_EXPO_GO };
 
 /**
@@ -65,7 +69,13 @@ export async function getStoredPushToken() {
  * Ask permission (once), get the Expo push token and register it for the signed-in
  * user. The server decides which app the token belongs to from the session.
  */
-export async function registerForPush(): Promise<"granted" | "denied" | "unavailable"> {
+export function registerForPush() {
+  const run = register();
+  registering = run;
+  return run;
+}
+
+async function register(): Promise<"granted" | "denied" | "unavailable"> {
   if (!N || !Device.isDevice) return "unavailable";
   await ensureChannels();
   const existing = await N.getPermissionsAsync();
@@ -79,7 +89,9 @@ export async function registerForPush(): Promise<"granted" | "denied" | "unavail
 
   let token: string;
   try {
-    token = (await N.getExpoPushTokenAsync({ projectId: EAS_PROJECT_ID })).data;
+    const devicePushToken = await N.getDevicePushTokenAsync();
+    lastDeviceToken = String(devicePushToken.data);
+    token = (await N.getExpoPushTokenAsync({ projectId: EAS_PROJECT_ID, devicePushToken })).data;
   } catch (e: any) {
     // Typical on Android when Firebase (google-services.json) is not configured for this app package.
     throw new Error(`Could not get a push token from this phone: ${e?.message || "unknown error"}`);
@@ -147,7 +159,12 @@ export function usePushNotifications() {
     const appState = AppState.addEventListener("change", async (next) => {
       if (next === "active" && (await registrationIsStale())) void registerWithRetry(isCancelled);
     });
-    const tokenChanged = N.addPushTokenListener(() => void registerWithRetry(isCancelled));
+    // Android fires this on every token request, including our own, even when the token is
+    // unchanged. Registering on each event would loop forever, so only react to a new token.
+    const tokenChanged = N.addPushTokenListener(async (t) => {
+      await registering?.catch(() => undefined);
+      if (!cancelled && String(t.data) !== lastDeviceToken) void registerWithRetry(isCancelled);
+    });
     return () => {
       cancelled = true;
       appState.remove();
