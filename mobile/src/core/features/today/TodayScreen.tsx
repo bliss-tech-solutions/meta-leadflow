@@ -10,7 +10,7 @@ import { Avatar, Card, EmptyState, ErrorState, IconButton, Muted, Screen, ScoreC
 import { useTheme } from "../../ui/theme";
 import { toast } from "../../ui/toast";
 import { timeAgo } from "../../lib/leadMeta";
-import { refreshUnread, useUnreadCount } from "../notifications/unread";
+import { refreshUnread, refreshUnreadIfStale, useUnreadCount } from "../notifications/unread";
 import { startCall } from "../calls/callFlow";
 import { openWhatsApp } from "../whatsapp/Composer";
 import { WhatsAppGlyph } from "../whatsapp/WhatsAppGlyph";
@@ -26,7 +26,7 @@ export function NotificationBell() {
   // Re-check whenever the screen with the bell comes back into view.
   useFocusEffect(
     useCallback(() => {
-      void refreshUnread();
+      void refreshUnreadIfStale();
     }, []),
   );
   return (

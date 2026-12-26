@@ -124,6 +124,8 @@ app.use(
   rateLimit({
     windowMs: 60_000,
     max: process.env.NODE_ENV === "production" ? 1000 : 3000,
+    // Push registration has its own limit (see pushTokenLimiter).
+    skip: (req) => req.path.endsWith("/notifications/push-token"),
     standardHeaders: true,
     legacyHeaders: false,
     message: { message: "Too many requests. Please wait a moment and try again." },

@@ -56,13 +56,28 @@ export function categorize(type: string): { category: PushCategory; channelId: s
  * Register or update an Expo push token for a user. A token belongs to exactly
  * one user — if another account signs in on the same phone, it moves.
  */
-export async function registerPushToken(params: {
+type PushRegistration = {
   userId: string | Types.ObjectId;
   token: string;
   platform?: "ios" | "android" | "web";
   app?: "ADMIN" | "PARTNER" | "SALES" | "ALL";
   deviceName?: string;
-}) {
+};
+
+/** Registrations being saved now: identical requests arriving together share one. */
+const registrations = new Map<string, ReturnType<typeof savePushToken>>();
+
+export function registerPushToken(params: PushRegistration) {
+  const key = [params.userId, params.token, params.platform, params.app].join("|");
+  let saving = registrations.get(key);
+  if (!saving) {
+    saving = savePushToken(params).finally(() => registrations.delete(key));
+    registrations.set(key, saving);
+  }
+  return saving;
+}
+
+async function savePushToken(params: PushRegistration) {
   const { userId, token, platform = "android", app = "ALL", deviceName } = params;
   if (!token || typeof token !== "string" || !isExpoPushToken(token)) {
     throw Object.assign(new Error("Invalid Expo push token"), { statusCode: 400 });

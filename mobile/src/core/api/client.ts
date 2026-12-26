@@ -22,6 +22,9 @@ type Tokens = { token: string; refreshToken: string };
 
 /** Access token lives only in memory; the refresh token in the Keychain / Keystore. */
 let accessToken: string | null = null;
+let accessExpiresAt = 0;
+/** Access tokens last 15 minutes; renew slightly early so requests don't fail first. */
+const ACCESS_TTL_MS = 14.5 * 60_000;
 let refreshInFlight: Promise<boolean> | null = null;
 let onSessionExpired: (() => void) | null = null;
 
@@ -29,8 +32,13 @@ export const tokenStore = {
   get access() {
     return accessToken;
   },
+  /** False on app start and after the token ran out: renew before calling the API. */
+  get isUsable() {
+    return Boolean(accessToken) && Date.now() < accessExpiresAt;
+  },
   async setTokens(t: Tokens) {
     accessToken = t.token;
+    accessExpiresAt = Date.now() + ACCESS_TTL_MS;
     await SecureStore.setItemAsync(REFRESH_KEY, t.refreshToken, { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK });
   },
   async getRefresh() {
@@ -91,6 +99,14 @@ export function refreshSession(): Promise<boolean> {
   return refreshInFlight;
 }
 
+/** Renew the session or throw. Signs out only when the server rejected the refresh token. */
+async function requireSession() {
+  if (await refreshSession()) return;
+  if (await tokenStore.getRefresh()) throw new ApiError("Something went wrong on our side. Please try again.", 503, "REFRESH_FAILED");
+  onSessionExpired?.();
+  throw new ApiError("Your session has ended. Please sign in again.", 401, "SESSION_EXPIRED");
+}
+
 type Options = { method?: string; body?: unknown; query?: Record<string, string | number | boolean | undefined | null>; auth?: boolean; timeoutMs?: number };
 
 /**
@@ -120,11 +136,17 @@ export async function api<T = any>(path: string, opts: Options = {}): Promise<T>
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
     });
 
+  // Get a valid token first, so screens opening together share one refresh instead of each
+  // failing with 401 and being sent twice. Calls with their own deadline (sign out) don't wait.
+  if (opts.auth !== false && !opts.timeoutMs && !tokenStore.isUsable) await requireSession();
+
+  const sentWith = accessToken;
   let res = await doRequest();
   if (res.status === 401 && opts.auth !== false) {
-    const ok = await refreshSession();
-    if (ok) res = await doRequest();
-    if (!ok || res.status === 401) {
+    // Another request may already have renewed the token meanwhile.
+    if (accessToken === sentWith) await requireSession();
+    res = await doRequest();
+    if (res.status === 401) {
       onSessionExpired?.();
       throw new ApiError("Your session has ended. Please sign in again.", 401, "SESSION_EXPIRED");
     }

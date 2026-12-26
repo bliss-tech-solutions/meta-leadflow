@@ -7,6 +7,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { PersistQueryClientProvider } from "@tanstack/react-query-persist-client";
 import { StatusBar } from "expo-status-bar";
 import * as SplashScreen from "expo-splash-screen";
+import * as Updates from "expo-updates";
 import * as LocalAuthentication from "expo-local-authentication";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Fingerprint, Download, Wrench } from "lucide-react-native";
@@ -29,6 +30,27 @@ SplashScreen.preventAutoHideAsync().catch(() => undefined);
 LogBox.ignoreLogs(["ImageBackground is deprecated", "expo-notifications", "`expo-notifications` functionality"]);
 
 const THEME_KEY = "leadflow.theme";
+
+/**
+ * Fixes published with `eas update` normally need two restarts to arrive. Download the
+ * newest one now and switch to it the next time the app goes to the background, so the
+ * user never loses what is on screen.
+ */
+function useAppUpdates() {
+  useEffect(() => {
+    if (__DEV__ || !Updates.isEnabled) return;
+    let ready = false;
+    Updates.checkForUpdateAsync()
+      .then(async (r) => {
+        if (r.isAvailable) ready = (await Updates.fetchUpdateAsync()).isNew;
+      })
+      .catch(() => undefined);
+    const sub = AppState.addEventListener("change", (s) => {
+      if (s === "background" && ready) Updates.reloadAsync().catch(() => undefined);
+    });
+    return () => sub.remove();
+  }, []);
+}
 
 function Effects() {
   useRealtime();
@@ -122,6 +144,7 @@ export function AppRoot({ children }: { children: ReactNode }) {
   const { isDark, setColorScheme } = useTheme();
   const [cfg, setCfg] = useState<AppConfig | null>(null);
   const backgroundAt = useRef<number | null>(null);
+  useAppUpdates();
 
   useEffect(() => {
     setSessionExpiredHandler(() => {

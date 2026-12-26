@@ -28,6 +28,11 @@ export function refreshUnread() {
   return queryClient.invalidateQueries({ queryKey: COUNT_KEY });
 }
 
+/** Refresh only when the count is old and not already being loaded. */
+export function refreshUnreadIfStale() {
+  return queryClient.refetchQueries({ queryKey: COUNT_KEY, stale: true }, { cancelRefetch: false });
+}
+
 /** Store a count the server just returned (ignored while local changes are still being saved). */
 export function setUnreadFromServer(unreadCount: number) {
   if (!pending) queryClient.setQueryData<Count>(COUNT_KEY, { unreadCount });

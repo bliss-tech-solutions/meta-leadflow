@@ -41,6 +41,19 @@ export const whatsappSendLimiter = rateLimit({
   message: { message: "You are sending WhatsApp messages too quickly. Please slow down." },
 });
 
+/**
+ * Phone registration for push. A phone needs this about once per app start; older app
+ * versions sent it many times a second. It has its own budget so those repeats can
+ * never use up the shared limit and slow down sign-in or other screens.
+ */
+export const pushTokenLimiter = rateLimit({
+  windowMs: 60_000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { code: "RATE_LIMITED", message: "This phone is already registered." },
+});
+
 /** Token refresh: generous for real devices, blocks brute force on refresh tokens. */
 export const refreshLimiter = rateLimit({
   windowMs: 15 * 60_000,

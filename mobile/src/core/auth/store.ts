@@ -4,6 +4,7 @@ import * as SecureStore from "expo-secure-store";
 import { Platform } from "react-native";
 import { api, ApiError, refreshSession, tokenStore } from "../api/client";
 import { APP_VERSION, CLIENT_APP } from "../config";
+import { queryClient } from "../query";
 
 export type Role = "ADMIN" | "MANAGER" | "BUSINESS" | "SALES";
 
@@ -73,7 +74,8 @@ export const useAuth = create<AuthState>((set, get) => ({
           }
           return;
         }
-        const me = await api<{ user: any }>("/auth/me");
+        // Same cache entry as the home screen, so the profile is requested once.
+        const me = await queryClient.fetchQuery({ queryKey: ["me"], queryFn: () => api<{ user: any }>("/auth/me"), staleTime: 10_000 });
         const fresh: User = {
           ...(get().user || user),
           name: me.user.name,

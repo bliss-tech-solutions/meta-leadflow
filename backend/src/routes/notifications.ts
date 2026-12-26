@@ -3,6 +3,7 @@ import { Types } from "mongoose";
 import { Notification } from "../models/Notification";
 import { User } from "../models/User";
 import { auth } from "../middleware/auth";
+import { pushTokenLimiter } from "../middleware/rateLimits";
 import { validateBody, objectId, z } from "../middleware/validate";
 import { registerPushToken, unregisterPushToken, sendPushNotification } from "../services/push.service";
 
@@ -85,7 +86,7 @@ const pushTokenSchema = z.object({
  * Register the device's Expo push token. The app is derived from the signed-in
  * token (never trusted from the body) so admin pushes only reach the Admin app.
  */
-r.post("/push-token", auth, validateBody(pushTokenSchema), async (req, res) => {
+r.post("/push-token", pushTokenLimiter, auth, validateBody(pushTokenSchema), async (req, res) => {
   const app = req.user!.app === "admin-app" ? "ADMIN" : req.user!.app === "partner-app" ? "PARTNER" : null;
   if (!app) return res.status(400).json({ message: "Push notifications are only available in the mobile apps" });
   try {

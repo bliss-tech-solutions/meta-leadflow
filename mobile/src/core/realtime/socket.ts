@@ -43,9 +43,13 @@ const POLL_MS = 20_000;
 
 type PolledNotification = { _id: string; type: string; title: string; message?: string; entityType?: string; entityId?: string; createdAt: string };
 
-function syncLiveQueries() {
+/** Reload live data. `onlyOld` leaves out what is loading now or was loaded in the last 10s. */
+function syncLiveQueries({ onlyOld = false } = {}) {
   [["leads"], ["board"], ["my-day"], ["stats"], ["notifications"]].forEach((queryKey) =>
-    queryClient.invalidateQueries({ queryKey }),
+    queryClient.invalidateQueries({
+      queryKey,
+      predicate: ({ state }) => !onlyOld || (state.fetchStatus !== "fetching" && Date.now() - state.dataUpdatedAt > 10_000),
+    }),
   );
 }
 
@@ -68,12 +72,24 @@ export function useRealtime() {
       // Serverless hosts (Vercel) can't keep sockets open; back off so failed retries don't drain the battery.
       reconnectionDelayMax: 30_000,
       timeout: 60_000,
-      auth: (cb) => cb({ token: tokenStore.access }),
+      auth: async (cb) => {
+        const connection = s.io.engine;
+        if (!tokenStore.isUsable) await refreshSession().catch(() => false);
+        // The connection was replaced while waiting: the new one logs in by itself.
+        if (s.io.engine !== connection) return;
+        cb({ token: tokenStore.access });
+      },
     });
     socket = s;
 
+    // Opening the app already loads the visible screen, so the first connection only
+    // reloads older data. After a dropped connection everything is reloaded.
+    let justOpened = true;
+    let authRetried = false;
     s.on("connect", () => {
-      syncLiveQueries();
+      syncLiveQueries({ onlyOld: justOpened });
+      justOpened = false;
+      authRetried = false;
     });
 
     /*
@@ -112,14 +128,17 @@ export function useRealtime() {
       }
     };
     const timer = setInterval(poll, POLL_MS);
-    poll();
 
     s.on("connect_error", async (err) => {
-      // Access tokens are short-lived: refresh and let socket.io retry with the new one.
-      if (/auth/i.test(err.message)) {
-        const ok = await refreshSession().catch(() => false);
-        if (!ok) useAuth.getState().logout({ remote: false });
-      }
+      // Access tokens are short-lived. Socket.io does not retry a rejected login by itself,
+      // so renew the token and connect again (once, until a connection succeeds).
+      if (!/auth/i.test(err.message) || authRetried) return;
+      authRetried = true;
+      const ok = await refreshSession().catch(() => false);
+      if (socket !== s) return;
+      if (ok) {
+        if (AppState.currentState === "active") s.connect();
+      } else if (!(await tokenStore.getRefresh())) useAuth.getState().logout({ remote: false });
     });
 
     for (const [event, keys] of Object.entries(INVALIDATE)) {
@@ -187,9 +206,12 @@ export function useRealtime() {
 
     const sub = AppState.addEventListener("change", (st) => {
       if (st === "active") {
-        if (!s.connected) s.connect();
-        syncLiveQueries();
-        poll();
+        // Old data on screen reloads by itself on return (see query.ts); connecting does the rest.
+        if (!s.connected) {
+          justOpened = true;
+          authRetried = false;
+          s.connect();
+        }
       }
       if (st === "background") s.disconnect();
     });
