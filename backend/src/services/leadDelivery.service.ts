@@ -777,8 +777,6 @@ export async function releaseHeldLeads(io: any) {
  * salesperson (e.g. everyone was at capacity when the lead arrived).
  * Runs on the same 30s cycle as held-lead release.
  */
-let lastUnassignedAlert = 0;
-
 export async function assignUnassignedLeads(io: any) {
   const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
   const leads = await Lead.find({
@@ -794,19 +792,19 @@ export async function assignUnassignedLeads(io: any) {
     .limit(100);
 
   let assigned = 0;
-  let stillWaiting = 0;
+  const waiting: typeof leads = [];
   const exhaustedProjects = new Set<string>();
 
   for (const lead of leads) {
     const projectKey = String(lead.businessProject);
     if (exhaustedProjects.has(projectKey)) {
-      stillWaiting++;
+      waiting.push(lead);
       continue;
     }
     const assignee = await chooseRandomSalesperson(lead.businessProject);
     if (!assignee) {
       exhaustedProjects.add(projectKey);
-      stillWaiting++;
+      waiting.push(lead);
       continue;
     }
 
@@ -834,9 +832,26 @@ export async function assignUnassignedLeads(io: any) {
     assigned++;
   }
 
-  // Tell admins (at most every 30 minutes) when leads are stuck without an owner.
-  if (stillWaiting > 0 && Date.now() - lastUnassignedAlert > 30 * 60_000) {
-    lastUnassignedAlert = Date.now();
+  await alertUnassignedOnce(io, waiting.filter((lead) => !lead.unassignedAlertAt).map((lead) => lead._id));
+
+  return { assigned, stillWaiting: waiting.length };
+}
+
+/**
+ * Tell admins that leads have no salesperson: once per lead, never repeated.
+ * The mark is stored on the lead, so restarts and parallel servers don't resend.
+ */
+async function alertUnassignedOnce(io: any, leadIds: unknown[]) {
+  if (!leadIds.length) return;
+  const claimedAt = new Date();
+  const { modifiedCount: count } = await Lead.updateMany(
+    { _id: { $in: leadIds }, unassignedAlertAt: null },
+    { $set: { unassignedAlertAt: claimedAt } },
+    { timestamps: false },
+  );
+  if (!count) return;
+
+  try {
     const admins = await User.find({ role: { $in: ["ADMIN", "MANAGER"] }, isActive: true }).select("_id").lean();
     if (admins.length) {
       await Notification.insertMany(
@@ -844,14 +859,20 @@ export async function assignUnassignedLeads(io: any) {
           user: a._id,
           type: "UNASSIGNED_LEADS",
           title: "Leads waiting for a salesperson",
-          message: `${stillWaiting} lead${stillWaiting === 1 ? " is" : "s are"} waiting because no salesperson has capacity. Raise daily limits or assign manually.`,
+          message: `${count} lead${count === 1 ? " is" : "s are"} waiting because no salesperson has capacity. Raise daily limits or assign manually.`,
           entityType: "Lead",
         })),
       );
     }
-    io?.to("role:ADMIN").emit("unassigned_leads", { count: stillWaiting });
-    logger.warn("[delivery] leads waiting for capacity", { count: stillWaiting });
+  } catch (error) {
+    // Not delivered: release the claim so the next cycle tries again.
+    await Lead.updateMany(
+      { _id: { $in: leadIds }, unassignedAlertAt: claimedAt },
+      { $unset: { unassignedAlertAt: 1 } },
+      { timestamps: false },
+    );
+    throw error;
   }
-
-  return { assigned, stillWaiting };
+  io?.to("role:ADMIN").emit("unassigned_leads", { count });
+  logger.warn("[delivery] leads waiting for capacity", { count });
 }

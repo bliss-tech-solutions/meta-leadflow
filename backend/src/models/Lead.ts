@@ -54,6 +54,8 @@ export interface ILead extends Document {
   lastWhatsAppReplyAt?: Date;
   deliveryStatus: "RELEASED" | "HELD";
   heldUntil?: Date;
+  /** When admins were told this lead has no salesperson (sent once per lead). */
+  unassignedAlertAt?: Date;
   city?: City;
   interestedProduct?: string;
   score: number;
@@ -156,6 +158,7 @@ const schema = new Schema<ILead>(
       index: true,
     },
     heldUntil: Date,
+    unassignedAlertAt: Date,
     city: { type: String, index: true },
     interestedProduct: { type: String, index: true },
     score: { type: Number, default: 0 },
