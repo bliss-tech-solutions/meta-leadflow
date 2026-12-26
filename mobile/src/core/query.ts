@@ -18,7 +18,7 @@ export const queryClient = new QueryClient({
       staleTime: 30_000,
       gcTime: 24 * 60 * 60 * 1000,
       retry: (count, error) => {
-        if (error instanceof ApiError && [400, 401, 403, 404].includes(error.status)) return false;
+        if (error instanceof ApiError && [400, 401, 403, 404, 429].includes(error.status)) return false;
         return count < 2;
       },
       networkMode: "offlineFirst",

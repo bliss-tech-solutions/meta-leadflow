@@ -69,10 +69,10 @@ export async function getStoredPushToken() {
  * Ask permission (once), get the Expo push token and register it for the signed-in
  * user. The server decides which app the token belongs to from the session.
  */
+/** One registration at a time: callers arriving meanwhile share it. */
 export function registerForPush() {
-  const run = register();
-  registering = run;
-  return run;
+  if (!registering) registering = register().finally(() => (registering = null));
+  return registering as ReturnType<typeof register>;
 }
 
 async function register(): Promise<"granted" | "denied" | "unavailable"> {
@@ -110,7 +110,15 @@ async function register(): Promise<"granted" | "denied" | "unavailable"> {
 }
 
 /** Register with retries; never throws. Used automatically after sign-in and on app resume. */
-async function registerWithRetry(isCancelled: () => boolean) {
+let retrying: Promise<void> | null = null;
+
+/** At most one retry loop runs, however many events ask for one. */
+function registerWithRetry(isCancelled: () => boolean) {
+  if (!retrying) retrying = retryLoop(isCancelled).finally(() => (retrying = null));
+  return retrying;
+}
+
+async function retryLoop(isCancelled: () => boolean) {
   for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
     if (isCancelled()) return;
     try {

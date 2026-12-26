@@ -109,11 +109,51 @@ async function requireSession() {
 
 type Options = { method?: string; body?: unknown; query?: Record<string, string | number | boolean | undefined | null>; auth?: boolean; timeoutMs?: number };
 
+/*
+ * Safety limits for every request the app makes, so a bug can never flood the server:
+ * identical GETs already on their way share one request, and the same request sent
+ * more than 20 times in 10 seconds is stopped on the phone.
+ */
+const REPEAT_LIMIT = 20;
+const REPEAT_WINDOW_MS = 10_000;
+const recentRequests = new Map<string, number[]>();
+const inflightGets = new Map<string, Promise<unknown>>();
+
+function tooManyRepeats(key: string) {
+  const now = Date.now();
+  const times = (recentRequests.get(key) || []).filter((t) => now - t < REPEAT_WINDOW_MS);
+  const blocked = times.length >= REPEAT_LIMIT;
+  if (!blocked) times.push(now);
+  recentRequests.set(key, times);
+  if (recentRequests.size > 500) recentRequests.clear();
+  return blocked;
+}
+
 /**
  * JSON API call with bearer auth, transparent token refresh (retry once on 401),
  * timeouts and readable errors.
  */
-export async function api<T = any>(path: string, opts: Options = {}): Promise<T> {
+export function api<T = any>(path: string, opts: Options = {}): Promise<T> {
+  const method = opts.method || (opts.body !== undefined ? "POST" : "GET");
+  const key = `${method} ${path} ${JSON.stringify(opts.query ?? null)}`;
+  const shared = method === "GET" ? inflightGets.get(key) : undefined;
+  if (shared) return shared as Promise<T>;
+  if (tooManyRepeats(key)) {
+    if (__DEV__) console.warn(`[api] stopped repeated request: ${key}`);
+    return Promise.reject(new ApiError("Too many requests. Please wait a moment.", 429, "REPEATED_REQUEST"));
+  }
+  const run = send<T>(path, opts);
+  if (method === "GET") {
+    inflightGets.set(key, run);
+    const clear = () => {
+      if (inflightGets.get(key) === run) inflightGets.delete(key);
+    };
+    run.then(clear, clear);
+  }
+  return run;
+}
+
+async function send<T>(path: string, opts: Options): Promise<T> {
   const qs = opts.query
     ? "?" +
       Object.entries(opts.query)

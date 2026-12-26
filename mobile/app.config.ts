@@ -69,7 +69,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   slug: v.slug,
   owner: "theblisssolution",
   scheme: v.scheme,
-  version: "1.0.1",
+  version: "1.0.2",
   orientation: "portrait",
   icon: "./assets/icon.png",
   userInterfaceStyle: "automatic",
