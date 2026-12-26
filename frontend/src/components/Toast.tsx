@@ -68,7 +68,7 @@ function followupPopup(payload: any): Popup | null {
     },
     REMINDER: {
       title: "Follow-up reminder",
-      message: `${leadName} · ${followUp.type || "CALL"} tomorrow at ${scheduledAt}`,
+      message: `${leadName} · ${followUp.type || "CALL"} · ${scheduledAt}`,
       tone: "amber",
     },
   };

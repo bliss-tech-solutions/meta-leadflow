@@ -24,6 +24,7 @@ import { startCall } from "../calls/callFlow";
 import { openWhatsApp } from "../whatsapp/Composer";
 import { WhatsAppGlyph } from "../whatsapp/WhatsAppGlyph";
 import { NotificationBell } from "../today/TodayScreen";
+import { refreshUnread } from "../notifications/unread";
 
 function greeting() {
   const h = new Date().getHours();
@@ -87,6 +88,7 @@ export default function HomeScreen() {
     week.refetch();
     projects.refetch();
     meQuery.refetch();
+    void refreshUnread();
   };
 
   async function done(id: string) {

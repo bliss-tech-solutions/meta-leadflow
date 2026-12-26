@@ -8,9 +8,9 @@ import { chooseRandomSalesperson } from "./leadDelivery.service";
 import { emitLeadEvent } from "../sockets";
 import { sendMail, isMailConfigured } from "./mail.service";
 import { logger } from "../config/logger";
-import { env, appUrl } from "../config/env";
+import { appUrl } from "../config/env";
 
-type BizSettings = { slaMinutes: number; autoReassignHours: number; dailyDigest: boolean };
+type BizSettings = { autoReassignHours: number; dailyDigest: boolean };
 
 async function settingsByBusiness(): Promise<Map<string, BizSettings>> {
   const list = await Business.find({ isActive: true }).select("_id settings").lean();
@@ -18,19 +18,11 @@ async function settingsByBusiness(): Promise<Map<string, BizSettings>> {
     list.map((b: any) => [
       String(b._id),
       {
-        slaMinutes: Number(b.settings?.slaMinutes || env.LEAD_SLA_MINUTES),
         autoReassignHours: Number(b.settings?.autoReassignHours || 0),
         dailyDigest: Boolean(b.settings?.dailyDigest),
       },
     ]),
   );
-}
-
-/**
- * SLA breach notifications are currently disabled.
- */
-export async function processLeadSla(_io: any) {
-  return;
 }
 
 /**
@@ -61,8 +53,6 @@ export async function processAutoReassign(io: any) {
       lead.assignedTo = next._id as any;
       lead.assignedAt = new Date();
       lead.assignmentSource = "AUTO";
-      lead.slaAlertedAt = undefined;
-      lead.slaEscalatedAt = undefined;
       await lead.save();
 
       await logActivity({

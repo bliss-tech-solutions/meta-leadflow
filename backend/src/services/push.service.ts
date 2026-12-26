@@ -23,7 +23,7 @@ export function isExpoPushToken(token: unknown) {
   return typeof token === "string" && /^Expo(nent)?PushToken\[[^\]]+\]$/.test(token);
 }
 
-export type PushCategory = "newLead" | "assignment" | "followup" | "sla" | "mention" | "whatsapp" | "activity" | "system";
+export type PushCategory = "newLead" | "assignment" | "followup" | "mention" | "whatsapp" | "activity" | "system";
 
 interface PushPayload {
   title: string;
@@ -44,7 +44,6 @@ export function categorize(type: string): { category: PushCategory; channelId: s
   if (t === "NEW_LEAD" || t === "HELD_LEAD_RELEASED") return { category: "newLead", channelId: "leads", timeSensitive: true };
   if (t.startsWith("LEAD_ASSIGNED") || t === "LEAD_REASSIGNED") return { category: "assignment", channelId: "leads", timeSensitive: true };
   if (t.startsWith("FOLLOWUP")) return { category: "followup", channelId: "reminders", timeSensitive: true };
-  if (t.startsWith("SLA")) return { category: "sla", channelId: "reminders", timeSensitive: true };
   if (t === "MENTION") return { category: "mention", channelId: "leads", timeSensitive: false };
   // A lead asked for a call / site visit on WhatsApp: as urgent as a new lead.
   if (t === "WHATSAPP_QUICK_REPLY") return { category: "whatsapp", channelId: "leads", timeSensitive: true };
@@ -87,18 +86,29 @@ export async function unregisterPushToken(userId: string | Types.ObjectId, token
  * Delivery errors are logged with the target app so a misconfigured app is obvious
  * (e.g. InvalidCredentials = the FCM V1 key is not uploaded to that app's EAS project).
  */
-function logPushError(stage: "send" | "receipt", app: string | undefined, error?: string, message?: string) {
-  const hint =
-    error === "InvalidCredentials"
+function pushErrorHint(app: string | undefined, error?: string) {
+  return error === "InvalidCredentials"
       ? `Upload the FCM V1 service-account key for the ${app === "ADMIN" ? "LeadFlow Admin" : "LeadFlow Partner"} EAS project (eas credentials -p android).`
       : error === "MismatchSenderId"
         ? "google-services.json in the app build does not match the FCM key uploaded to EAS."
         : undefined;
-  logger.warn(`[push] ${stage} error`, { app: app || "unknown", error, message, hint });
+}
+
+function logPushError(stage: "send" | "receipt", app: string | undefined, error?: string, message?: string) {
+  logger.warn(`[push] ${stage} error`, { app: app || "unknown", error, message, hint: pushErrorHint(app, error) });
 }
 
 /** Tickets waiting for a delivery receipt: receiptId -> token. */
 const pendingReceipts = new Map<string, string>();
+
+export interface PushResult {
+  /** Registered devices the push was addressed to. */
+  devices: number;
+  /** Devices for which Expo accepted the message. */
+  accepted: number;
+  /** Human-readable reasons for the devices that failed. */
+  errors: string[];
+}
 
 /**
  * Send a push to one or many users, honouring each user's notification preferences
@@ -107,9 +117,10 @@ const pendingReceipts = new Map<string, string>();
 export async function sendPushNotification(
   userIds: (string | Types.ObjectId)[] | string | Types.ObjectId,
   payload: PushPayload,
-) {
+): Promise<PushResult> {
+  const result: PushResult = { devices: 0, accepted: 0, errors: [] };
   const ids = (Array.isArray(userIds) ? userIds : [userIds]).map(String);
-  if (!ids.length) return;
+  if (!ids.length) return result;
 
   const users = await User.find({ _id: { $in: ids }, isActive: true }).select("_id role notificationPrefs").lean();
   const allowed = users.filter((u: any) => {
@@ -118,7 +129,7 @@ export async function sendPushNotification(
     const value = prefs[payload.category];
     return value === undefined ? payload.category !== "activity" : Boolean(value);
   });
-  if (!allowed.length) return;
+  if (!allowed.length) return result;
 
   const appFor = (role: string) => (role === "ADMIN" || role === "MANAGER" ? ["ADMIN", "ALL"] : ["PARTNER", "SALES", "ALL"]);
   const tokens: { token: string; app?: string }[] = [];
@@ -144,7 +155,8 @@ export async function sendPushNotification(
       channelId: payload.channelId || "leads",
       ...(payload.timeSensitive ? { interruptionLevel: "time-sensitive" as const } : {}),
     }));
-  if (!messages.length) return;
+  result.devices = messages.length;
+  if (!messages.length) return result;
 
   const { client } = await getExpo();
 
@@ -152,8 +164,13 @@ export async function sendPushNotification(
     for (let i = 0; i < tickets.length; i++) {
       const ticket = tickets[i];
       const token = String(chunk[i]?.to);
-      if (ticket.status === "ok") pendingReceipts.set(ticket.id, token);
-      else if (ticket.details?.error === "DeviceNotRegistered") {
+      if (ticket.status === "ok") {
+        result.accepted++;
+        pendingReceipts.set(ticket.id, token);
+        continue;
+      }
+      result.errors.push(pushErrorHint(appByToken.get(token), ticket.details?.error) || ticket.message || "Push rejected");
+      if (ticket.details?.error === "DeviceNotRegistered") {
         await PushToken.updateMany({ token }, { $set: { isActive: false } });
       } else {
         logPushError("send", appByToken.get(token), ticket.details?.error, ticket.message);
@@ -177,14 +194,17 @@ export async function sendPushNotification(
           try {
             await handleTickets(sub, await client.sendPushNotificationsAsync(sub));
           } catch (inner: any) {
+            result.errors.push(inner?.message || "Push send failed");
             logger.error("[push] send failed", { error: inner?.message, code: inner?.code });
           }
         }
       } else {
+        result.errors.push(error?.message || "Push send failed");
         logger.error("[push] send failed", { error: error?.message, code: error?.code });
       }
     }
   }
+  return result;
 }
 
 /**

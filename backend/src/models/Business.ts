@@ -16,7 +16,7 @@ export interface IBusiness extends Document {
   settings: {
     /** Reassign a NEW lead that nobody contacted within N hours (0 = off). */
     autoReassignHours: number;
-    /** Minutes before an uncontacted NEW lead raises an SLA alert. */
+    /** Legacy first-contact target. No longer raises alerts; kept for stored data and older app builds. */
     slaMinutes: number;
     /** Allow sales staff to send WhatsApp messages through the business number. */
     salesCanSendWhatsApp: boolean;

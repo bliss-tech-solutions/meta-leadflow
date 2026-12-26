@@ -34,7 +34,7 @@ Stack:
 
 | Area | Partner (BUSINESS) | Partner (SALES) | Admin |
 |---|---|---|---|
-| Today / Dashboard | KPIs, overdue, uncontacted, SLA | My Day | Platform KPIs, hold window, capacity |
+| Today / Dashboard | KPIs, overdue, uncontacted | My Day | Platform KPIs, hold window, capacity |
 | Leads | All business leads: filters, saved quick chips, bulk status/assign/tag, new lead | Own leads, new lead, bulk status/tag | All leads, filter by business, assign |
 | Lead detail | Call → "How did it go?" sheet, WhatsApp, status (lost reason / deal value), notes, follow-ups, documents, timeline | Same, without assigning | Same, without WhatsApp sending (history only) |
 | Pipeline | Long-press a card to move it | Own leads | All leads |
@@ -55,13 +55,12 @@ The backend hooks every stored `Notification` (see `backend/src/models/Notificat
 - goes only to the app that matches the user's role;
 - carries a safe in-app deep link (`/leads/:id`, `/notifications`, …).
 
-Expo push receipts are checked every 15 minutes, and tokens of uninstalled apps are disabled. Android channels are `leads` (max importance), `reminders` and `system`. SLA alerts and reminders use iOS time-sensitive delivery.
+Expo push receipts are checked every 15 minutes, and tokens of uninstalled apps are disabled. Android channels are `leads` (max importance), `reminders` and `system`. New leads and reminders use iOS time-sensitive delivery.
 
 Events that trigger a push:
 - new or released leads;
 - assignments;
-- follow-up reminders 24 hours and 15 minutes before;
-- SLA warnings and escalations;
+- follow-up reminders 24 hours before;
 - @mentions;
 - WhatsApp failures and logouts;
 - unassigned-lead alerts for admins.

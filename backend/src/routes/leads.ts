@@ -1,3 +1,4 @@
+import { formatDateTimeIST } from "../utils/datetime";
 import { Router } from "express";
 import ExcelJS from "exceljs";
 import { Lead } from "../models/Lead";
@@ -881,7 +882,7 @@ r.post("/:id/followups", auth, async (req, res) => {
     actor: req.user!.id,
     type: "FOLLOWUP_CREATED",
     title: "Follow-up scheduled",
-    description: `${new Date(f.scheduledAt).toLocaleString()} · ${assignedUser.name}`,
+    description: `${formatDateTimeIST(f.scheduledAt)} · ${assignedUser.name}`,
   });
 
   const recipients = await User.find({
@@ -899,7 +900,7 @@ r.post("/:id/followups", auth, async (req, res) => {
     .populate("user", "name email role")
     .lean();
 
-  const notificationMessage = `${populatedFollowup?.lead && typeof populatedFollowup.lead === "object" ? (populatedFollowup.lead as unknown as { name?: string }).name : leadForFollowup.name || "Lead"} · ${f.type} follow-up scheduled for ${new Date(f.scheduledAt).toLocaleString()} for ${assignedUser.name}.`;
+  const notificationMessage = `${populatedFollowup?.lead && typeof populatedFollowup.lead === "object" ? (populatedFollowup.lead as unknown as { name?: string }).name : leadForFollowup.name || "Lead"} · ${f.type} follow-up scheduled for ${formatDateTimeIST(f.scheduledAt)} for ${assignedUser.name}.`;
 
   await Notification.insertMany(
     recipients.map((user) => ({

@@ -13,12 +13,11 @@ import { getStoredPushToken, registerForPush } from "../../push/push";
 import { saveThemePreference } from "../../AppRoot";
 import { APP_NAME, APP_VERSION } from "../../config";
 import { timeAgo } from "../../lib/leadMeta";
-import { queryClient } from "../../query";
 
 const PREFS: { key: string; label: string; hint: string }[] = [
   { key: "newLead", label: "New leads", hint: "A lead is assigned or released to you" },
   { key: "assignment", label: "Assignments", hint: "Leads moved to you by a manager" },
-  { key: "followup", label: "Follow-up reminders", hint: "24 hours and 15 minutes before" },
+  { key: "followup", label: "Follow-up reminders", hint: "24 hours before the appointment" },
   { key: "mention", label: "Mentions", hint: "Someone @mentions you in a note" },
   { key: "whatsapp", label: "WhatsApp", hint: "Failed sends and connection changes" },
   { key: "activity", label: "Team activity", hint: "Every call your team logs (busy!)" },
@@ -130,7 +129,6 @@ export default function SettingsScreen() {
         onPress: async () => {
           const pushToken = await getStoredPushToken();
           await logout({ pushToken });
-          queryClient.clear();
         },
       },
     ]);
@@ -145,7 +143,6 @@ export default function SettingsScreen() {
         onPress: async () => {
           await post("/auth/logout-all").catch(() => undefined);
           await logout({ remote: false });
-          queryClient.clear();
         },
       },
     ]);
@@ -225,7 +222,11 @@ export default function SettingsScreen() {
             }
             if (st === "denied") return toast.warn("Notifications are off", "Enable them for LeadFlow in your phone settings.");
             if (st === "unavailable") return toast.warn("Push not available here", "Remote push needs a development or store build — it does not work in Expo Go.");
-            await post("/notifications/test-push").catch(() => undefined);
+            try {
+              await post("/notifications/test-push");
+            } catch (e: any) {
+              return toast.error("Push notifications not working", e?.message || "The server could not send the test.");
+            }
             toast.info("Test sent", "It should arrive in a few seconds.");
           }}
         />

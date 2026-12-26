@@ -8,6 +8,7 @@ import { registerPushToken, unregisterPushToken, sendPushNotification } from "..
 
 const r = Router();
 
+// SLA alerts were removed; old stored ones stay hidden.
 const HIDDEN_NOTIFICATION_TYPES = ["LEAD_ASSIGNED", "SLA_WARNING", "SLA_ESCALATION"];
 
 /**
@@ -103,18 +104,20 @@ r.delete("/push-token", auth, async (req, res) => {
   res.json({ success: true });
 });
 
-/** POST /api/notifications/test-push — send a test push to the caller's devices. */
+/** POST /api/notifications/test-push — send a test push to the caller's devices and report the real outcome. */
 r.post("/test-push", auth, async (req, res) => {
-  await sendPushNotification(req.user!.id, {
+  const result = await sendPushNotification(req.user!.id, {
     title: "LeadFlow notifications are on ✅",
     body: `Hi ${req.user!.name?.split(" ")[0] || "there"}, you'll get new leads and reminders here.`,
     channelId: "system",
     data: { type: "TEST", path: "/notifications" },
   });
+  if (!result.devices) return res.status(409).json({ message: "This account has no registered phone for push notifications." });
+  if (!result.accepted) return res.status(502).json({ message: result.errors[0] || "The push service rejected the notification." });
   res.json({ success: true, message: "Test notification sent" });
 });
 
-const PREF_KEYS = ["newLead", "assignment", "followup", "sla", "mention", "whatsapp", "activity", "system"] as const;
+const PREF_KEYS = ["newLead", "assignment", "followup", "mention", "whatsapp", "activity", "system"] as const;
 
 /** GET /api/notifications/preferences */
 r.get("/preferences", auth, async (req, res) => {

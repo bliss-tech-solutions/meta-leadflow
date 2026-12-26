@@ -15,6 +15,8 @@ import { useAuth } from "./auth/store";
 import { setSessionExpiredHandler, api } from "./api/client";
 import { useRealtime } from "./realtime/socket";
 import { usePushNotifications } from "./push/push";
+import { N } from "./push/module";
+import { useUnreadSync } from "./features/notifications/unread";
 import { Toaster, toast } from "./ui/toast";
 import { useTheme } from "./ui/theme";
 import { TbsLogo } from "./ui/TbsLogo";
@@ -31,6 +33,7 @@ const THEME_KEY = "leadflow.theme";
 function Effects() {
   useRealtime();
   usePushNotifications();
+  useUnreadSync();
   return null;
 }
 
@@ -139,6 +142,14 @@ export function AppRoot({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (status !== "booting") SplashScreen.hideAsync().catch(() => undefined);
+  }, [status]);
+
+  // However the session ended (sign out, expired, blocked), the next account must not
+  // see this one's cached data or unread count.
+  useEffect(() => {
+    if (status !== "signedOut") return;
+    queryClient.clear();
+    N?.setBadgeCountAsync(0).catch(() => undefined);
   }, [status]);
 
   // Re-lock with biometrics after > 60s in the background.

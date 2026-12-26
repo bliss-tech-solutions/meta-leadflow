@@ -10,6 +10,7 @@ import { Avatar, Card, EmptyState, ErrorState, IconButton, Muted, Screen, ScoreC
 import { useTheme } from "../../ui/theme";
 import { toast } from "../../ui/toast";
 import { timeAgo } from "../../lib/leadMeta";
+import { refreshUnread, useUnreadCount } from "../notifications/unread";
 import { startCall } from "../calls/callFlow";
 import { openWhatsApp } from "../whatsapp/Composer";
 import { WhatsAppGlyph } from "../whatsapp/WhatsAppGlyph";
@@ -21,21 +22,13 @@ function greeting() {
 
 export function NotificationBell() {
   const { c } = useTheme();
-  const q = useQuery({
-    queryKey: ["notifications", "count"],
-    queryFn: () => get<{ unreadCount: number }>("/notifications", { limit: 1 }),
-    refetchInterval: 60_000,
-    staleTime: 0,
-    refetchOnMount: "always",
-  });
-  // Re-check whenever the screen with the bell comes back into view (e.g. after the list).
+  const n = useUnreadCount();
+  // Re-check whenever the screen with the bell comes back into view.
   useFocusEffect(
     useCallback(() => {
-      void q.refetch();
-      // eslint-disable-next-line react-hooks/exhaustive-deps
+      void refreshUnread();
     }, []),
   );
-  const n = q.data?.unreadCount || 0;
   return (
     <IconButton
       label={`Notifications${n ? `, ${n} unread` : ""}`}
@@ -91,7 +84,7 @@ export default function TodayScreen() {
   );
 
   return (
-    <Screen title={`${greeting()}, ${user?.name?.split(" ")[0] || ""}`} subtitle="Clear the red items first." right={<NotificationBell />} refreshing={q.isRefetching} onRefresh={() => q.refetch()}>
+    <Screen title={`${greeting()}, ${user?.name?.split(" ")[0] || ""}`} subtitle="Clear the red items first." right={<NotificationBell />} refreshing={q.isRefetching} onRefresh={() => { q.refetch(); void refreshUnread(); }}>
       {q.error && !q.data ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : null}
 
       <View className="mt-1 flex-row gap-2.5">

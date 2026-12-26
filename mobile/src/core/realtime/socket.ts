@@ -7,6 +7,8 @@ import { get, refreshSession, tokenStore } from "../api/client";
 import { queryClient } from "../query";
 import { useAuth } from "../auth/store";
 import { toast } from "../ui/toast";
+import { formatDateTime } from "../lib/leadMeta";
+import { showAlert } from "./alert";
 import { alertKey, firstSighting } from "./dedupe";
 
 let socket: Socket | null = null;
@@ -28,8 +30,15 @@ const INVALIDATE: Record<string, string[][]> = {
   notification: [["notifications"]],
 };
 
+const FOLLOWUP_TITLES: Record<string, string> = {
+  FOLLOWUP_CREATED: "Follow-up scheduled",
+  FOLLOWUP_COMPLETED: "Follow-up completed",
+  FOLLOWUP_CANCELLED: "Follow-up cancelled",
+  FOLLOWUP_RESCHEDULED: "Follow-up rescheduled",
+};
+
 /** Notification types worth an in-app toast when they arrive by polling. */
-const LEAD_ALERT_TYPES = new Set(["NEW_LEAD", "LEAD_ASSIGNED", "LEAD_RELEASED", "HELD_LEAD_RELEASED", "FOLLOWUP_REMINDER", "FOLLOWUP_DUE_SOON", "WHATSAPP_QUICK_REPLY"]);
+const LEAD_ALERT_TYPES = new Set(["NEW_LEAD", "LEAD_ASSIGNED", "LEAD_RELEASED", "HELD_LEAD_RELEASED", "FOLLOWUP_REMINDER", "WHATSAPP_QUICK_REPLY", "MENTION", "UNASSIGNED_LEADS"]);
 const POLL_MS = 20_000;
 
 type PolledNotification = { _id: string; type: string; title: string; message?: string; entityType?: string; entityId?: string; createdAt: string };
@@ -92,9 +101,9 @@ export function useRealtime() {
         queryClient.invalidateQueries({ queryKey: ["followups"] });
         // Oldest first, at most 3 toasts per poll.
         for (const n of fresh.reverse().slice(-3)) {
-          if (!LEAD_ALERT_TYPES.has(n.type) || !firstSighting(alertKey(n.type, n.entityId))) continue;
+          if (!LEAD_ALERT_TYPES.has(n.type)) continue;
           const leadId = n.entityType === "Lead" && /^[a-f0-9]{24}$/.test(n.entityId || "") ? n.entityId : null;
-          toast.info(n.title || "LeadFlow", n.message || "", () => router.push(leadId ? `/leads/${leadId}` : "/notifications"));
+          showAlert({ type: n.type, entityId: n.entityId, title: n.title || "LeadFlow", body: n.message, onPress: () => router.push(leadId ? `/leads/${leadId}` : "/notifications") });
         }
       } catch {
         // Offline or server cold start: try again next tick.
@@ -117,25 +126,58 @@ export function useRealtime() {
       s.on(event, () => keys.forEach((queryKey) => queryClient.invalidateQueries({ queryKey })));
     }
     // Every notification-producing event also refreshes the bell.
-    ["new_lead", "followup_reminder", "notification", "leads_assigned"].forEach((e) =>
+    ["new_lead", "leads_assigned", "call_logged", "followup_updated", "followup_reminder", "unassigned_leads", "whatsapp_status"].forEach((e) =>
       s.on(e, () => queryClient.invalidateQueries({ queryKey: ["notifications"] })),
     );
 
+    // Alerts: the same events (and sound) as the website.
+    const openLead = (id?: string) => (id ? () => router.push(`/leads/${id}`) : undefined);
+
     s.on("new_lead", (p: any) => {
       const lead = p?.lead;
-      if (!lead?._id || !firstSighting(alertKey("NEW_LEAD", lead._id))) return;
-      toast.info(
-        "New lead received",
-        `${lead.name || "Lead"}${lead.phone ? ` · ${lead.phone}` : ""}`,
-        () => router.push(`/leads/${lead._id}`),
-      );
+      if (!lead?._id) return;
+      showAlert({ type: "NEW_LEAD", entityId: lead._id, title: "New lead received", body: `${lead.name || "Lead"}${lead.phone ? ` · ${lead.phone}` : ""}`, onPress: openLead(lead._id) });
     });
     s.on("leads_assigned", (p: any) => {
       const count = Number(p?.count || 0);
       if (count > 0) {
-        toast.info("Leads assigned", `${count} lead${count === 1 ? " was" : "s were"} assigned.`);
+        showAlert({ type: "LEADS_ASSIGNED", entityId: String(count), title: "Leads assigned", body: `${count} lead${count === 1 ? " was" : "s were"} assigned.` });
       }
     });
+    s.on("call_logged", (p: any) => {
+      const lead = p?.lead;
+      if (!lead?._id) return;
+      // My own call: the screen already confirmed it.
+      if (String(p?.call?.user?._id ?? p?.call?.user) === userId) return void firstSighting(alertKey("CALL_LOGGED", lead._id));
+      showAlert({ type: "CALL_LOGGED", entityId: lead._id, title: "Call logged", body: `${lead.name || "Lead"} · ${String(p?.call?.result || "COMPLETED").replace(/_/g, " ")}`, onPress: openLead(lead._id) });
+    });
+    s.on("followup_updated", (p: any) => {
+      const f = p?.followUp;
+      const leadId = f?.lead?._id;
+      const title = FOLLOWUP_TITLES[p?.action];
+      if (!leadId || !title) return;
+      // My own change: the screen already confirmed it.
+      if (p?.actorId === userId) return void firstSighting(alertKey(p.action, leadId));
+      showAlert({ type: p.action, entityId: leadId, title, body: `${f.lead.name || "Lead"} · ${formatDateTime(f.scheduledAt)}`, onPress: openLead(leadId) });
+    });
+    s.on("followup_reminder", (p: any) => {
+      const f = p?.followUp;
+      const leadId = f?.lead?._id;
+      if (!leadId) return;
+      showAlert({
+        type: "FOLLOWUP_REMINDER",
+        entityId: leadId,
+        title: "Follow-up reminder",
+        body: `${f.lead.name || "Lead"} · ${formatDateTime(f.scheduledAt)}`,
+        onPress: openLead(leadId),
+      });
+    });
+    s.on("notification", (p: any) => {
+      if (p?.type === "MENTION") showAlert({ type: "MENTION", entityId: p.leadId, title: "You were mentioned", body: "A teammate mentioned you in a lead note.", onPress: openLead(p.leadId) });
+    });
+    s.on("unassigned_leads", (p: any) =>
+      showAlert({ type: "UNASSIGNED_LEADS", title: "Leads waiting for a salesperson", body: `${p?.count ?? "Some"} leads have no available salesperson.`, onPress: () => router.push("/leads") }),
+    );
     s.on("whatsapp_message", (p: any) => {
       if (p?.status === "FAILED") toast.error("WhatsApp message failed", p?.error || "Open the lead for details");
     });

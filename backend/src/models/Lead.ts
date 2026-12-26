@@ -49,8 +49,6 @@ export interface ILead extends Document {
   firstContactAt?: Date;
   duplicateOf?: Types.ObjectId;
   createdBy?: Types.ObjectId;
-  slaAlertedAt?: Date;
-  slaEscalatedAt?: Date;
   lastWhatsAppAt?: Date;
   /** Last time the lead wrote to the business on WhatsApp. */
   lastWhatsAppReplyAt?: Date;
@@ -149,8 +147,6 @@ const schema = new Schema<ILead>(
     firstContactAt: Date,
     duplicateOf: { type: Schema.Types.ObjectId, ref: "Lead" },
     createdBy: { type: Schema.Types.ObjectId, ref: "User" },
-    slaAlertedAt: Date,
-    slaEscalatedAt: Date,
     lastWhatsAppAt: Date,
     lastWhatsAppReplyAt: Date,
     deliveryStatus: {

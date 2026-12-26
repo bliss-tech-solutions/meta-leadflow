@@ -5,6 +5,7 @@ import { ChevronRight } from "lucide-react-native";
 import { useAuth } from "../../auth/store";
 import { Avatar, Card, Screen, SectionTitle } from "../../ui";
 import { useTheme } from "../../ui/theme";
+import { useUnreadCount } from "../notifications/unread";
 
 export type MoreItem = { href: string; label: string; icon: ReactNode; hint?: string; section: string };
 
@@ -12,6 +13,7 @@ export type MoreItem = { href: string; label: string; icon: ReactNode; hint?: st
 export default function MoreScreen({ items }: { items: MoreItem[] }) {
   const { c } = useTheme();
   const user = useAuth((s) => s.user);
+  const unread = useUnreadCount();
   const sections = [...new Set(items.map((i) => i.section))];
 
   return (
@@ -42,6 +44,11 @@ export default function MoreScreen({ items }: { items: MoreItem[] }) {
                     <Text className="text-[15px] text-slate-800 dark:text-slate-200">{i.label}</Text>
                     {i.hint ? <Text className="text-xs text-slate-500">{i.hint}</Text> : null}
                   </View>
+                  {i.href === "/notifications" && unread ? (
+                    <View className="min-w-[22px] items-center rounded-full bg-rose-600 px-1.5 py-0.5">
+                      <Text className="text-[11px] font-bold text-white">{unread > 99 ? "99+" : unread}</Text>
+                    </View>
+                  ) : null}
                   <ChevronRight size={18} color={c.faint} />
                 </Pressable>
               ))}

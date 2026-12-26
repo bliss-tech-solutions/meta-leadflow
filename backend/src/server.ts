@@ -262,7 +262,7 @@ function startJobs() {
   // Follow-up reminders (atomic claim on reminder24hSentAt prevents duplicates).
   timers.push(every("followup-reminders", 60_000, () => processFollowupReminders(io)));
 
-  // Auto-reassignment and daily digests (SLA breach alerts disabled).
+  // Auto-reassignment and daily digests.
   timers.push(
     every("lead-automation", 60_000, async () => {
       await processAutoReassign(io);

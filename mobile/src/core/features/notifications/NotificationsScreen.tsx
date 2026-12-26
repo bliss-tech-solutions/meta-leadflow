@@ -1,21 +1,21 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useMemo, useRef } from "react";
 import { ActivityIndicator, Alert, FlatList, Pressable, Text, View, RefreshControl } from "react-native";
 import ReanimatedSwipeable, { SwipeDirection, type SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 import { router } from "expo-router";
 import * as Haptics from "expo-haptics";
 import { useInfiniteQuery, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { AlarmClock, AtSign, Bell, CheckCheck, ChevronLeft, MailOpen, PhoneCall, Timer, Trash2, UserPlus } from "lucide-react-native";
+import { AlarmClock, AtSign, Bell, CheckCheck, ChevronLeft, MailOpen, PhoneCall, Trash2, UserPlus } from "lucide-react-native";
 import { del, get, patch } from "../../api/client";
 import { Button, EmptyState, ErrorState, IconButton, ListSkeleton } from "../../ui";
 import { toast } from "../../ui/toast";
 import { useTheme } from "../../ui/theme";
 import { timeAgo } from "../../lib/leadMeta";
+import { setUnreadFromServer, useUnreadCount, withUnreadChange } from "./unread";
 
 function iconFor(type: string) {
   if (type.includes("LEAD")) return { Icon: UserPlus, color: "#4F46E5" };
   if (type.startsWith("FOLLOWUP")) return { Icon: AlarmClock, color: "#D97706" };
-  if (type.startsWith("SLA")) return { Icon: Timer, color: "#E11D48" };
   if (type === "MENTION") return { Icon: AtSign, color: "#8B5CF6" };
   if (type === "CALL_LOGGED") return { Icon: PhoneCall, color: "#0EA5E9" };
   return { Icon: Bell, color: "#64748B" };
@@ -156,7 +156,11 @@ export default function NotificationsScreen() {
   const q = useInfiniteQuery({
     queryKey: LIST_KEY,
     initialPageParam: "" as string,
-    queryFn: ({ pageParam }) => get<Page>("/notifications", { cursor: pageParam || undefined, limit: PAGE_SIZE }),
+    queryFn: async ({ pageParam }) => {
+      const page = await get<Page>("/notifications", { cursor: pageParam || undefined, limit: PAGE_SIZE });
+      setUnreadFromServer(page.unreadCount);
+      return page;
+    },
     getNextPageParam: (last) => last.nextCursor || undefined,
     // Show the cached list instantly, but always refresh it when the screen opens.
     staleTime: 0,
@@ -166,60 +170,42 @@ export default function NotificationsScreen() {
     if (q.hasNextPage && !q.isFetchingNextPage) void q.fetchNextPage();
   };
   const items = (q.data?.pages.flatMap((p) => p.notifications) || []).filter((n) => !String(n.type || "").startsWith("SLA"));
-  const unread = q.data?.pages[0]?.unreadCount || 0;
-
-  // One source of truth: the bell badge shows the same unread count as this list.
-  useEffect(() => {
-    if (q.data) qc.setQueryData(["notifications", "count"], (old: any) => ({ ...(old || {}), unreadCount: unread }));
-  }, [q.data, unread, qc]);
+  const unread = useUnreadCount();
 
   // "New" (unread) first, then "Earlier" (read), newest first in each.
   const rows = useMemo<Row[]>(() => {
     const fresh = items.filter((n) => !n.readAt);
     const seen = items.filter((n) => n.readAt);
     const out: Row[] = [];
-    if (fresh.length) out.push({ kind: "header", key: "h-new", title: `New · ${fresh.length}` }, ...fresh.map((n) => ({ kind: "item" as const, key: `${n._id}:u`, n })));
+    if (fresh.length) out.push({ kind: "header", key: "h-new", title: `New · ${Math.max(unread, fresh.length)}` }, ...fresh.map((n) => ({ kind: "item" as const, key: `${n._id}:u`, n })));
     if (seen.length) out.push({ kind: "header", key: "h-earlier", title: "Earlier" }, ...seen.map((n) => ({ kind: "item" as const, key: `${n._id}:r`, n })));
     return out;
-  }, [items]);
+  }, [items, unread]);
 
-  /** Update the cached list immediately, then sync with the server. */
-  function editCache(fn: (list: any[]) => any[], unreadDelta = 0) {
+  /** Update the cached list immediately; the shared unread count is handled by withUnreadChange. */
+  function editCache(fn: (list: any[]) => any[]) {
+    // A list request already in flight would bring back the old rows.
+    void qc.cancelQueries({ queryKey: LIST_KEY });
     qc.setQueryData<InfiniteData<Page>>(LIST_KEY, (old) =>
-      old
-        ? {
-            ...old,
-            pages: old.pages.map((p, i) => ({
-              ...p,
-              notifications: fn(p.notifications),
-              unreadCount: i === 0 ? Math.max(0, p.unreadCount + unreadDelta) : p.unreadCount,
-            })),
-          }
-        : old,
+      old ? { ...old, pages: old.pages.map((p) => ({ ...p, notifications: fn(p.notifications) })) } : old,
     );
   }
-  // Refresh the badge counts elsewhere without refetching this list (it is already up to date).
-  const syncBadges = () => qc.invalidateQueries({ queryKey: ["notifications"], predicate: (query) => query.queryKey[1] !== "list" });
 
   function markRead(n: any) {
     if (n.readAt) return;
-    editCache((list) => list.map((x) => (x._id === n._id ? { ...x, readAt: new Date().toISOString() } : x)), -1);
-    patch(`/notifications/${n._id}/read`)
-      .then(syncBadges)
-      .catch((e: any) => {
-        toast.error("Couldn't mark as read", e?.message);
-        q.refetch();
-      });
+    editCache((list) => list.map((x) => (x._id === n._id ? { ...x, readAt: new Date().toISOString() } : x)));
+    withUnreadChange((u) => u - 1, () => patch(`/notifications/${n._id}/read`)).catch((e: any) => {
+      toast.error("Couldn't mark as read", e?.message);
+      q.refetch();
+    });
   }
 
   function remove(n: any) {
-    editCache((list) => list.filter((x) => x._id !== n._id), n.readAt ? 0 : -1);
-    del(`/notifications/${n._id}`)
-      .then(syncBadges)
-      .catch((e: any) => {
-        toast.error("Couldn't delete notification", e?.message);
-        q.refetch();
-      });
+    editCache((list) => list.filter((x) => x._id !== n._id));
+    withUnreadChange((u) => (n.readAt ? u : u - 1), () => del(`/notifications/${n._id}`)).catch((e: any) => {
+      toast.error("Couldn't delete notification", e?.message);
+      q.refetch();
+    });
   }
 
   function clearAll() {
@@ -229,12 +215,9 @@ export default function NotificationsScreen() {
         text: "Delete all",
         style: "destructive",
         onPress: () => {
-          editCache(() => [], -Number.MAX_SAFE_INTEGER);
-          del("/notifications/all")
-            .then(() => {
-              toast.success("Notifications cleared");
-              syncBadges();
-            })
+          editCache(() => []);
+          withUnreadChange(() => 0, () => del("/notifications/all"))
+            .then(() => toast.success("Notifications cleared"))
             .catch((e: any) => {
               toast.error("Couldn't delete notifications", e?.message);
               q.refetch();
@@ -250,9 +233,9 @@ export default function NotificationsScreen() {
   }
 
   async function readAll() {
-    editCache((list) => list.map((x) => (x.readAt ? x : { ...x, readAt: new Date().toISOString() })), -Number.MAX_SAFE_INTEGER);
-    await patch("/notifications/read-all").catch((e: any) => toast.error("Couldn't mark all as read", e?.message));
-    qc.invalidateQueries({ queryKey: ["notifications"] });
+    editCache((list) => list.map((x) => (x.readAt ? x : { ...x, readAt: new Date().toISOString() })));
+    await withUnreadChange(() => 0, () => patch("/notifications/read-all")).catch((e: any) => toast.error("Couldn't mark all as read", e?.message));
+    q.refetch();
   }
 
   return (

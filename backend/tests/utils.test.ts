@@ -4,6 +4,7 @@ import { escapeRegex } from "../src/utils/regex";
 import { renderTemplate } from "../src/services/whatsapp/template";
 import { computeLeadScore } from "../src/utils/scoring";
 import { encryptString, decryptString } from "../src/utils/crypto";
+import { relativeDateTimeIST } from "../src/utils/datetime";
 import { splitMetaPayload } from "../src/services/webhookEvents.service";
 
 describe("normalizePhone", () => {
@@ -176,11 +177,22 @@ describe("compareVersions", () => {
   });
 });
 
+describe("follow-up reminder times", () => {
+  it("shows Indian time and the right day regardless of server time zone", () => {
+    const now = new Date("2026-10-20T12:30:00Z"); // 6:00 pm IST
+    expect(relativeDateTimeIST("2026-10-21T12:30:00Z", now)).toMatch(/^tomorrow at 0?6:00\s?pm$/i);
+    expect(relativeDateTimeIST("2026-10-20T14:30:00Z", now)).toMatch(/^today at 0?8:00\s?pm$/i);
+    // 00:30 IST is already the next Indian day although still the same UTC day.
+    expect(relativeDateTimeIST("2026-10-20T19:00:00Z", now)).toMatch(/^tomorrow/);
+    expect(relativeDateTimeIST("2026-10-25T12:30:00Z", now)).toMatch(/^on 25 Oct 2026/);
+  });
+});
+
 describe("push categories", () => {
   it("maps notification types to user-controllable categories", () => {
     expect(categorize("NEW_LEAD").category).toBe("newLead");
-    expect(categorize("FOLLOWUP_DUE_SOON").channelId).toBe("reminders");
-    expect(categorize("SLA_ESCALATION").timeSensitive).toBe(true);
+    expect(categorize("FOLLOWUP_REMINDER").channelId).toBe("reminders");
+    expect(categorize("FOLLOWUP_REMINDER").timeSensitive).toBe(true);
     expect(categorize("CALL_LOGGED").category).toBe("activity");
     expect(categorize("WHATSAPP_STATUS").category).toBe("whatsapp");
   });

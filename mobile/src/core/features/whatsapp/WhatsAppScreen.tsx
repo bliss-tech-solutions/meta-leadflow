@@ -605,33 +605,6 @@ export default function WhatsAppScreen({ businessId: propBusinessId }: { busines
                   <Text className="font-semibold text-slate-900 dark:text-white">{s.dailyDigest ? "On" : "Off"}</Text>
                 )}
               </View>
-
-              <Text className="mb-2 mt-3 text-[13px] font-semibold text-slate-700 dark:text-slate-300">First-contact SLA</Text>
-              {isAdmin ? (
-                <View className="flex-row flex-wrap gap-2">
-                  {[5, 10, 15, 30, 60].map((m) => (
-                    <Pressable
-                      key={m}
-                      onPress={() => saveSetting("slaMinutes", m)}
-                      className={cx(
-                        "rounded-full border px-3.5 py-2",
-                        s.slaMinutes === m ? "border-brand-600 bg-brand-600" : "border-slate-200 dark:border-slate-700"
-                      )}
-                    >
-                      <Text
-                        className={cx(
-                          "text-[13px]",
-                          s.slaMinutes === m ? "font-semibold text-white" : "text-slate-700 dark:text-slate-300"
-                        )}
-                      >
-                        {m} min
-                      </Text>
-                    </Pressable>
-                  ))}
-                </View>
-              ) : (
-                <Text className="text-[15px] text-slate-900 dark:text-white">{s.slaMinutes ?? 15} minutes</Text>
-              )}
             </Card>
           ) : null}
         </View>

@@ -42,7 +42,7 @@ const schema = z.object({
   WA_MAX_GAP_MS: z.coerce.number().default(9000),
   WA_DEFAULT_COUNTRY_CODE: z.string().default("91"),
 
-  // Lead SLA: minutes before an uncontacted NEW lead raises an alert.
+  // Minutes before an uncontacted NEW lead counts as late in My Day stats (no alerts are sent).
   LEAD_SLA_MINUTES: z.coerce.number().default(15),
 
   // Mobile apps: forced update / maintenance (see routes/appConfig.ts)

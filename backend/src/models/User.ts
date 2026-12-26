@@ -21,7 +21,6 @@ export interface IUser extends Document {
     newLead: boolean;
     assignment: boolean;
     followup: boolean;
-    sla: boolean;
     mention: boolean;
     whatsapp: boolean;
     activity: boolean;
@@ -92,7 +91,6 @@ const schema = new Schema<IUser>(
       newLead: { type: Boolean, default: true },
       assignment: { type: Boolean, default: true },
       followup: { type: Boolean, default: true },
-      sla: { type: Boolean, default: true },
       mention: { type: Boolean, default: true },
       whatsapp: { type: Boolean, default: true },
       activity: { type: Boolean, default: false },

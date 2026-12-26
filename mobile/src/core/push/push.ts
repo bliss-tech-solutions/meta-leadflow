@@ -1,6 +1,5 @@
 import { useEffect, useRef } from "react";
 import { AppState, Platform } from "react-native";
-import { isRunningInExpoGo } from "expo";
 import * as Device from "expo-device";
 import { router } from "expo-router";
 import * as SecureStore from "expo-secure-store";
@@ -8,10 +7,8 @@ import { api } from "../api/client";
 import { EAS_PROJECT_ID } from "../config";
 import { useAuth } from "../auth/store";
 import { queryClient } from "../query";
-import { toast } from "../ui/toast";
-import { alertKey, firstSighting } from "../realtime/dedupe";
-
-type NotificationsModule = typeof import("expo-notifications");
+import { SOUND_ONLY, showAlert } from "../realtime/alert";
+import { IS_EXPO_GO, N } from "./module";
 
 const PUSH_TOKEN_KEY = "leadflow.pushToken";
 const PUSH_REGISTERED_AT_KEY = "leadflow.pushRegisteredAt";
@@ -20,25 +17,22 @@ const REFRESH_EVERY_MS = 6 * 60 * 60 * 1000;
 /** Retry delays after a failed registration (slow / cold-starting API, flaky network). */
 const RETRY_DELAYS_MS = [10_000, 30_000, 90_000];
 
+export { IS_EXPO_GO };
+
 /**
- * Expo Go (Android) removed remote push in SDK 53 and logs errors when
- * expo-notifications is even imported. So in Expo Go the module is never loaded:
- * the app still works fully, live updates arrive over the socket and show as toasts.
- * Push needs a development build or a store build.
+ * While the app is open the alert is shown as an in-app banner with sound (see
+ * realtime/alert.ts). The system copy is therefore silent and only kept in the list.
  */
-export const IS_EXPO_GO = isRunningInExpoGo();
-
-// eslint-disable-next-line @typescript-eslint/no-require-imports
-const N: NotificationsModule | null = IS_EXPO_GO ? null : (require("expo-notifications") as NotificationsModule);
-
-/** While the app is open, show the server push as an in-app toast instead of a system banner. */
 N?.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowBanner: false,
-    shouldShowList: true,
-    shouldPlaySound: false,
-    shouldSetBadge: true,
-  }),
+  handleNotification: async (n) => {
+    const soundOnly = n.request.content.data?.type === SOUND_ONLY;
+    return {
+      shouldShowBanner: false,
+      shouldShowList: !soundOnly,
+      shouldPlaySound: soundOnly,
+      shouldSetBadge: !soundOnly,
+    };
+  },
 });
 
 /** Android channels must exist before requesting a token (Android 13+). */
@@ -172,12 +166,13 @@ export function usePushNotifications() {
     if (!N) return;
     const received = N.addNotificationReceivedListener((n) => {
       const c = n.request.content;
+      const d: any = c.data || {};
+      if (d.type === SOUND_ONLY) return;
       [["notifications"], ["leads"], ["stats"], ["my-day"], ["board"]].forEach((queryKey) =>
         queryClient.invalidateQueries({ queryKey }),
       );
-      const d: any = c.data || {};
-      if (!firstSighting(alertKey(d.type, d.entityId))) return;
-      toast.info(c.title || "LeadFlow", c.body || "", () => openFromNotification(c.data));
+      // Every test push must show, so it is keyed by its own id instead of the lead.
+      showAlert({ type: d.type, entityId: d.type === "TEST" ? n.request.identifier : d.entityId, title: c.title || "LeadFlow", body: c.body || "", onPress: () => openFromNotification(d) });
     });
     const tapped = N.addNotificationResponseReceivedListener((r) => {
       if (useAuth.getState().status === "signedIn") openFromNotification(r.notification.request.content.data);

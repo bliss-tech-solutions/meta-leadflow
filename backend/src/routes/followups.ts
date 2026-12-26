@@ -8,6 +8,7 @@ import { Notification } from "../models/Notification";
 import { auth } from "../middleware/auth";
 import { logActivity } from "../utils/activity";
 import { containsRegex } from "../utils/regex";
+import { formatDateTimeIST } from "../utils/datetime";
 
 const r = Router();
 
@@ -551,7 +552,7 @@ r.patch("/:id/reschedule", auth, async (req, res) => {
     actor: req.user!.id,
     type: "FOLLOWUP_RESCHEDULED",
     title: "Follow-up rescheduled",
-    description: `${new Date(scheduledAt).toLocaleString()}${reason ? ` · ${reason}` : ""}`,
+    description: `${formatDateTimeIST(scheduledAt)}${reason ? ` · ${reason}` : ""}`,
     metadata: { oldFollowUpId: oldFollowup.id, newFollowUpId: newFollowup.id },
   });
 
@@ -564,7 +565,7 @@ r.patch("/:id/reschedule", auth, async (req, res) => {
     req,
     activeFollowup,
     "FOLLOWUP_RESCHEDULED",
-    `${(oldFollowup.lead as any)?.name || "Lead"} follow-up was rescheduled to ${scheduledAt.toLocaleString()}.`,
+    `${(oldFollowup.lead as any)?.name || "Lead"} follow-up was rescheduled to ${formatDateTimeIST(scheduledAt)}.`,
   );
 
   res

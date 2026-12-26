@@ -179,7 +179,6 @@ export default function WhatsAppPage() {
       const d = await api(`/businesses/${businessId}/settings`, {
         method: "PATCH",
         body: JSON.stringify({
-          slaMinutes: Number(settings.slaMinutes) || 15,
           autoReassignHours: Number(settings.autoReassignHours) || 0,
           salesCanSendWhatsApp: Boolean(settings.salesCanSendWhatsApp),
           dailyDigest: Boolean(settings.dailyDigest),
@@ -374,7 +373,6 @@ export default function WhatsAppPage() {
             <dl className="mt-4 divide-y divide-slate-100 text-sm">
               {[
                 ["Sales staff can send WhatsApp", settings.salesCanSendWhatsApp ? "Yes" : "No"],
-                ["First-contact SLA", `${settings.slaMinutes ?? 15} minutes`],
                 ["Auto-reassign untouched leads", settings.autoReassignHours ? `After ${settings.autoReassignHours} hours` : "Off"],
                 ["Lead distribution", settings.assignmentStrategy === "ROUND_ROBIN" ? "Round robin" : "Balanced (least loaded)"],
                 ["Daily email summary", settings.dailyDigest ? "On" : "Off"],

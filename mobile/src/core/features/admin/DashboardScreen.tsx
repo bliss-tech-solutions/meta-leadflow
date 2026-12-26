@@ -10,6 +10,7 @@ import { Button, Card, ErrorState, Muted, Screen, SectionTitle, SelectSheet, She
 import { useTheme } from "../../ui/theme";
 import { toast } from "../../ui/toast";
 import { NotificationBell } from "../today/TodayScreen";
+import { refreshUnread } from "../notifications/unread";
 import { TrendChart } from "../analytics/AnalyticsScreen";
 import { formatDateTime, statusLabel } from "../../lib/leadMeta";
 
@@ -105,7 +106,7 @@ export default function DashboardScreen() {
   const projectName = projectList.find((p) => p._id === perfProject)?.name || "";
 
   return (
-    <Screen title={`Hi, ${user?.name?.split(" ")[0] || ""}`} subtitle="Platform overview" right={<NotificationBell />} refreshing={stats.isRefetching} onRefresh={() => { stats.refetch(); health.refetch(); schedule.refetch(); capacity.refetch(); }}>
+    <Screen title={`Hi, ${user?.name?.split(" ")[0] || ""}`} subtitle="Platform overview" right={<NotificationBell />} refreshing={stats.isRefetching} onRefresh={() => { stats.refetch(); health.refetch(); schedule.refetch(); capacity.refetch(); void refreshUnread(); }}>
       {stats.error && !s ? <ErrorState error={stats.error} onRetry={() => stats.refetch()} /> : null}
       {/* Headline lead numbers */}
       <View className="mt-1 flex-row gap-2.5">

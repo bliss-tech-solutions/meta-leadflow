@@ -2,17 +2,18 @@ import { FollowUp } from "../models/FollowUp";
 import { Notification } from "../models/Notification";
 import { User } from "../models/User";
 import { logActivity } from "../utils/activity";
+import { formatDateTimeIST, relativeDateTimeIST } from "../utils/datetime";
+import { logger } from "../config/logger";
 
 /**
  * Send a follow-up reminder once the appointment's exact 24-hour reminder time
- * has been reached. The job can run hourly; the reminderAt field makes the
- * check deterministic and prevents duplicate notifications.
+ * has been reached. The job runs every minute; the atomic claim on
+ * reminder24hSentAt prevents duplicates. If the server was asleep at that moment,
+ * the reminder goes out on the next run, as long as the appointment is still ahead.
  */
 export async function processFollowupReminders(io: any) {
   const now = new Date();
-  // The worker runs hourly. Looking one hour ahead ensures the reminder is
-  // delivered before the exact 24-hour point for appointments between hourly runs.
-  const reminderWindowEnd = new Date(now.getTime() + 60 * 60 * 1000);
+  const failed: unknown[] = [];
   let processed = 0;
 
   // Process in small batches so a busy CRM does not hold the event loop.
@@ -24,11 +25,11 @@ export async function processFollowupReminders(io: any) {
         $and: [
           {
             $or: [
-              { reminderAt: { $lte: reminderWindowEnd } },
+              { reminderAt: { $lte: now } },
               // Backward compatibility for follow-ups created before reminderAt existed.
               {
                 reminderAt: { $exists: false },
-                scheduledAt: { $gt: now, $lte: new Date(reminderWindowEnd.getTime() + 24 * 60 * 60 * 1000) },
+                scheduledAt: { $gt: now, $lte: new Date(now.getTime() + 24 * 60 * 60 * 1000) },
               },
             ],
           },
@@ -59,35 +60,17 @@ export async function processFollowupReminders(io: any) {
       );
     }
 
-    await sendReminder(io, due);
-    processed += 1;
+    if (!due.lead) continue; // the lead was deleted
+    try {
+      await sendReminder(io, due);
+      processed += 1;
+    } catch (error: any) {
+      failed.push(due._id);
+      logger.error("[followup] 24h reminder failed; will retry", { followUpId: String(due._id), error: error?.message });
+    }
   }
-
-  // Second, short reminder ~15 minutes before the appointment — only to the owner,
-  // so the salesperson's phone buzzes right before the call.
-  const soon = new Date(now.getTime() + 15 * 60 * 1000);
-  for (let i = 0; i < 200; i += 1) {
-    const due: any = await FollowUp.findOneAndUpdate(
-      { status: "PENDING", scheduledAt: { $gt: now, $lte: soon }, reminder15mSentAt: { $exists: false } },
-      { $set: { reminder15mSentAt: now } },
-      { new: true },
-    )
-      .populate("lead", "name phone")
-      .lean();
-    if (!due) break;
-    const leadId = String(due.lead?._id ?? due.lead);
-    const at = new Date(due.scheduledAt).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Kolkata" });
-    await Notification.create({
-      user: due.user,
-      type: "FOLLOWUP_DUE_SOON",
-      title: `${String(due.type || "Follow-up").replace(/_/g, " ")} at ${at}`,
-      message: `${due.lead?.name || "Lead"}${due.lead?.phone ? ` · ${due.lead.phone}` : ""} — starting in 15 minutes.`,
-      entityType: "Lead",
-      entityId: leadId,
-    });
-    if (io) io.to(`user:${String(due.user)}`).emit("followup_reminder", { followUp: due, action: "DUE_SOON" });
-    processed += 1;
-  }
+  // Release failed claims after the loop so the next run retries them.
+  if (failed.length) await FollowUp.updateMany({ _id: { $in: failed } }, { $unset: { reminder24hSentAt: 1 } });
 
   return processed;
 }
@@ -96,7 +79,7 @@ async function sendReminder(io: any, followup: any) {
   const ownerId = String(followup.user?._id ?? followup.user);
   const leadId = String(followup.lead?._id ?? followup.lead);
   const leadName = followup.lead?.name || "Lead";
-  const scheduled = new Date(followup.scheduledAt).toLocaleString();
+  const when = relativeDateTimeIST(followup.scheduledAt);
 
   const recipients = await User.find({
     isActive: true,
@@ -108,20 +91,20 @@ async function sendReminder(io: any, followup: any) {
       user: user._id,
       type: "FOLLOWUP_REMINDER",
       title: "Follow-up reminder",
-      message: `${leadName} has a ${followup.type} follow-up tomorrow at ${scheduled}.`,
+      message: `${leadName} has a ${followup.type} follow-up ${when}.`,
       entityType: "Lead",
       entityId: leadId,
     })),
   );
 
-
+  // Already notified: a failed timeline entry must not trigger a second reminder.
   await logActivity({
     lead: leadId,
     type: "FOLLOWUP_REMINDER",
     title: "24-hour follow-up reminder sent",
-    description: `Reminder sent for ${scheduled}.`,
+    description: `Reminder sent for ${formatDateTimeIST(followup.scheduledAt)}.`,
     metadata: { followUpId: String(followup._id) },
-  });
+  }).catch((error: any) => logger.warn("[followup] activity log failed", { error: error?.message }));
 
   if (io) {
     const payload = { followUp: followup, action: "REMINDER" };
