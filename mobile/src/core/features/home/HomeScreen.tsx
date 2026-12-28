@@ -25,6 +25,7 @@ import { openWhatsApp } from "../whatsapp/Composer";
 import { WhatsAppGlyph } from "../whatsapp/WhatsAppGlyph";
 import { NotificationBell } from "../today/TodayScreen";
 import { refreshUnread } from "../notifications/unread";
+import { PushWarning } from "../../push/PushWarning";
 
 function greeting() {
   const h = new Date().getHours();
@@ -133,6 +134,7 @@ export default function HomeScreen() {
       refreshing={stats.isRefetching || day.isRefetching || meQuery.isRefetching}
       onRefresh={refreshAll}
     >
+      <PushWarning />
       {stats.error && !s ? <ErrorState error={stats.error} onRetry={refreshAll} /> : null}
 
       {/* Stats */}

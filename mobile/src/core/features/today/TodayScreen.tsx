@@ -14,6 +14,7 @@ import { refreshUnread, refreshUnreadIfStale, useUnreadCount } from "../notifica
 import { startCall } from "../calls/callFlow";
 import { openWhatsApp } from "../whatsapp/Composer";
 import { WhatsAppGlyph } from "../whatsapp/WhatsAppGlyph";
+import { PushWarning } from "../../push/PushWarning";
 
 function greeting() {
   const h = new Date().getHours();
@@ -85,6 +86,7 @@ export default function TodayScreen() {
 
   return (
     <Screen title={`${greeting()}, ${user?.name?.split(" ")[0] || ""}`} subtitle="Clear the red items first." right={<NotificationBell />} refreshing={q.isRefetching} onRefresh={() => { q.refetch(); void refreshUnread(); }}>
+      <PushWarning />
       {q.error && !q.data ? <ErrorState error={q.error} onRetry={() => q.refetch()} /> : null}
 
       <View className="mt-1 flex-row gap-2.5">

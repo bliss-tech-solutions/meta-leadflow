@@ -51,6 +51,8 @@ export const pushTokenLimiter = rateLimit({
   max: 10,
   standardHeaders: true,
   legacyHeaders: false,
+  // Per phone, not per network: phones sharing one Wi-Fi must not share this budget.
+  keyGenerator: (req) => `${ipKeyGenerator(req.ip ?? "")}:${String(req.body?.token ?? "").slice(-64)}`,
   message: { code: "RATE_LIMITED", message: "This phone is already registered." },
 });
 

@@ -3,6 +3,7 @@ import { AppState, Platform } from "react-native";
 import * as Device from "expo-device";
 import { router } from "expo-router";
 import * as SecureStore from "expo-secure-store";
+import { create } from "zustand";
 import { api } from "../api/client";
 import { EAS_PROJECT_ID } from "../config";
 import { useAuth } from "../auth/store";
@@ -22,6 +23,13 @@ let lastDeviceToken: string | null = null;
 let registering: Promise<unknown> | null = null;
 
 export { IS_EXPO_GO };
+
+/**
+ * Whether this phone can receive push, so the home screen can say so instead of
+ * failing silently. "unknown" until the first attempt (or where push isn't available).
+ */
+type PushStatus = { status: "unknown" | "ok" | "denied" | "error"; error?: string };
+export const usePushStatus = create<PushStatus>(() => ({ status: "unknown" }));
 
 /**
  * While the app is open the alert is shown as an in-app banner with sound (see
@@ -71,7 +79,14 @@ export async function getStoredPushToken() {
  */
 /** One registration at a time: callers arriving meanwhile share it. */
 export function registerForPush() {
-  if (!registering) registering = register().finally(() => (registering = null));
+  if (!registering) {
+    registering = register()
+      .then((st) => {
+        usePushStatus.setState(st === "granted" ? { status: "ok" } : st === "denied" ? { status: "denied" } : { status: "unknown" });
+        return st;
+      })
+      .finally(() => (registering = null));
+  }
   return registering as ReturnType<typeof register>;
 }
 
@@ -126,7 +141,10 @@ async function retryLoop(isCancelled: () => boolean) {
       return;
     } catch (e: any) {
       if (__DEV__) console.warn("[push] registration failed", e?.message);
-      if (attempt === RETRY_DELAYS_MS.length) return;
+      if (attempt === RETRY_DELAYS_MS.length) {
+        usePushStatus.setState({ status: "error", error: e?.message });
+        return;
+      }
       await new Promise((r) => setTimeout(r, RETRY_DELAYS_MS[attempt]));
     }
   }
@@ -164,8 +182,13 @@ export function usePushNotifications() {
     let cancelled = false;
     const isCancelled = () => cancelled;
     void registerWithRetry(isCancelled);
+    // Back in the app: register again if the last attempt failed, if notifications were
+    // just switched on in the phone settings, or if the registration is old.
     const appState = AppState.addEventListener("change", async (next) => {
-      if (next === "active" && (await registrationIsStale())) void registerWithRetry(isCancelled);
+      if (next !== "active") return;
+      const { status: push } = usePushStatus.getState();
+      const switchedOn = push === "denied" && (await N!.getPermissionsAsync()).status === "granted";
+      if (switchedOn || push === "error" || (push === "ok" && (await registrationIsStale()))) void registerWithRetry(isCancelled);
     });
     // Android fires this on every token request, including our own, even when the token is
     // unchanged. Registering on each event would loop forever, so only react to a new token.
@@ -175,6 +198,7 @@ export function usePushNotifications() {
     });
     return () => {
       cancelled = true;
+      usePushStatus.setState({ status: "unknown" });
       appState.remove();
       tokenChanged.remove();
     };
