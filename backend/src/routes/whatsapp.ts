@@ -12,6 +12,7 @@ import { renderTemplate, withFooter, TEMPLATE_VARIABLES, DEFAULT_TEMPLATE_BODY, 
 import { canAccessLead } from "../utils/leadAccess";
 import { normalizePhone } from "../utils/phone";
 import { env } from "../config/env";
+import { DAILY_LIMIT_MAX, DAILY_LIMIT_MIN, businessDailyLimit, dailyLimitFor, defaultDailyLimit, setBusinessDailyLimit, setDefaultDailyLimit } from "../services/whatsapp/limits";
 
 const r = Router();
 
@@ -31,10 +32,11 @@ async function callerBusinessId(req: Request): Promise<string | null> {
 }
 
 async function sessionView(businessId: string) {
-  const [session, sentToday, queued] = await Promise.all([
+  const [session, sentToday, queued, dailyLimit] = await Promise.all([
     WhatsAppSession.findOne({ business: businessId }).populate("connectedBy", "name").lean(),
     sentTodayCount(businessId),
     WhatsAppMessage.countDocuments({ business: businessId, status: { $in: ["QUEUED", "SENDING"] } }),
+    dailyLimitFor(businessId),
   ]);
   const live = whatsappManager.getLiveStatus(businessId);
   // Never report a pairing state that has no live socket behind it: clients poll fast
@@ -57,7 +59,7 @@ async function sessionView(businessId: string) {
     lastConnectedAt: session?.lastConnectedAt,
     lastError: session?.lastError,
     sentToday,
-    dailyLimit: env.WA_DAILY_LIMIT,
+    dailyLimit,
     queued,
   };
 }
@@ -117,7 +119,43 @@ r.get("/admin/sessions", auth, roles("ADMIN", "MANAGER"), async (_req, res) => {
     .select("business status phone lastConnectedAt lastError")
     .populate("business", "name")
     .lean();
-  res.json({ sessions, enabled: env.WA_ENABLED, dailyLimit: env.WA_DAILY_LIMIT });
+  res.json({ sessions, enabled: env.WA_ENABLED, dailyLimit: await defaultDailyLimit() });
+});
+
+/**
+ * GET /api/whatsapp/admin/limits
+ * The daily message limit for every business: the platform default, and any business
+ * with its own limit, with what each has sent today.
+ */
+r.get("/admin/limits", auth, roles("ADMIN", "MANAGER"), async (_req, res) => {
+  const [defaultLimit, businesses] = await Promise.all([
+    defaultDailyLimit(),
+    Business.find({}).select("name isActive settings.whatsappDailyLimit").sort({ name: 1 }).lean(),
+  ]);
+  const rows = await Promise.all(
+    businesses.map(async (b: any) => {
+      const id = String(b._id);
+      const own = await businessDailyLimit(id);
+      return { _id: id, name: b.name, isActive: b.isActive !== false, limit: own, effective: own ?? defaultLimit, sentToday: await sentTodayCount(id), connected: whatsappManager.isConnected(id) };
+    }),
+  );
+  res.json({ defaultLimit, min: DAILY_LIMIT_MIN, max: DAILY_LIMIT_MAX, businesses: rows });
+});
+
+const limitValue = z.number().int().min(DAILY_LIMIT_MIN, `At least ${DAILY_LIMIT_MIN}`).max(DAILY_LIMIT_MAX, `At most ${DAILY_LIMIT_MAX} a day`);
+
+/** PUT /api/whatsapp/admin/limits — the default limit for every business. */
+r.put("/admin/limits", auth, roles("ADMIN", "MANAGER"), validateBody(z.object({ defaultLimit: limitValue })), async (req, res) => {
+  await setDefaultDailyLimit(req.body.defaultLimit, req.user!.id);
+  res.json({ defaultLimit: await defaultDailyLimit() });
+});
+
+/** PUT /api/whatsapp/admin/limits/:businessId — one business's own limit; null = use the default. */
+r.put("/admin/limits/:businessId", auth, roles("ADMIN", "MANAGER"), validateBody(z.object({ limit: limitValue.nullable() })), async (req, res) => {
+  const businessId = String(req.params.businessId);
+  if (!objectId.safeParse(businessId).success) return res.status(400).json({ message: "Invalid business" });
+  if (!(await setBusinessDailyLimit(businessId, req.body.limit))) return res.status(404).json({ message: "Business not found" });
+  res.json({ limit: await businessDailyLimit(businessId), effective: await dailyLimitFor(businessId) });
 });
 
 /* ------------------------------------------------------------------ */
@@ -320,8 +358,9 @@ r.post("/leads/:leadId/send", auth, roles("BUSINESS", "SALES"), whatsappSendLimi
     return res.status(400).json({ message: "This template renders an empty message" });
   }
 
-  if ((await sentTodayCount(businessId)) >= env.WA_DAILY_LIMIT) {
-    return res.status(429).json({ message: `Daily WhatsApp limit of ${env.WA_DAILY_LIMIT} messages reached. This protects your number from being banned.` });
+  const dailyLimit = await dailyLimitFor(businessId);
+  if ((await sentTodayCount(businessId)) >= dailyLimit) {
+    return res.status(429).json({ message: `Daily WhatsApp limit of ${dailyLimit} messages reached. This protects your number from being banned.` });
   }
 
   // Prevent accidental double-sends to the same lead within 2 minutes.

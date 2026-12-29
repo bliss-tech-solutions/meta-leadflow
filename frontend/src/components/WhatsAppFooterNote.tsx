@@ -8,7 +8,7 @@ export default function WhatsAppFooterNote({ className = "" }: { className?: str
       <Lock size={12} className="mt-0.5 shrink-0 text-slate-400" />
       <div className="min-w-0">
         <div className="text-slate-700">
-          — Powered by <b>TBS</b> ·{" "}
+          — Powered by TBS ·{" "}
           <a href={WHATSAPP_FOOTER_URL} target="_blank" rel="noopener noreferrer" className="font-medium text-indigo-600 hover:underline">
             www.blisssolution.in
           </a>

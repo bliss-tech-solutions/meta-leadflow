@@ -28,6 +28,7 @@ export default function LeadDetailScreen() {
   const me = useAuth((s) => s.user);
   const isAdmin = me?.role === "ADMIN" || me?.role === "MANAGER";
   const canAssign = useCan("leads.assign");
+  const canDelete = useCan("leads.delete");
   const canWhatsApp = useCan("whatsapp.send");
 
   const q = useQuery({ queryKey: ["lead", id], queryFn: () => get<any>(`/leads/${id}`), enabled: Boolean(id) });
@@ -170,6 +171,31 @@ export default function LeadDetailScreen() {
     } catch (e: any) {
       toast.error("Couldn't update fake status", e?.message);
     }
+  }
+
+  function confirmDelete() {
+    Alert.alert(
+      "Delete this lead?",
+      "The lead and its calls, notes, follow-ups, WhatsApp messages and history are deleted permanently. This can't be undone.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Delete",
+          style: "destructive",
+          onPress: async () => {
+            try {
+              await del(`/leads/${id}`);
+              toast.success("Lead deleted");
+              ["leads", "board", "my-day", "stats", "notifications"].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
+              qc.removeQueries({ queryKey: ["lead", id] });
+              router.back();
+            } catch (e: any) {
+              toast.error("Couldn't delete the lead", e?.message);
+            }
+          },
+        },
+      ],
+    );
   }
 
   function confirmMarkFake() {
@@ -415,6 +441,17 @@ export default function LeadDetailScreen() {
                 ))}
               </Card>
             </>
+          ) : null}
+
+          {canDelete ? (
+            <Button
+              title="Delete lead"
+              variant="secondary"
+              className="mt-4"
+              icon={<Trash2 size={16} color={c.danger} />}
+              onPress={confirmDelete}
+              full
+            />
           ) : null}
 
           {canAssign && !lead.assignedTo ? (

@@ -6,6 +6,7 @@ import { useAuth, type Role } from "./store";
  */
 const CAN = {
   "leads.assign": ["ADMIN", "MANAGER", "BUSINESS"],
+  "leads.delete": ["ADMIN"],
   "leads.import": ["ADMIN", "MANAGER", "BUSINESS"],
   "leads.filterBySales": ["ADMIN", "MANAGER", "BUSINESS"],
   "leads.remap": ["ADMIN", "MANAGER"],

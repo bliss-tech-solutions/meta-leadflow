@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
 import Topbar from "../../../../components/Topbar";
 import StatusChangeModal from "../../../../components/StatusChangeModal";
 import WhatsAppSendDrawer from "../../../../components/WhatsAppSendDrawer";
@@ -29,6 +29,7 @@ import {
   Copy,
   CheckCheck,
   Check,
+  Trash2,
 } from "lucide-react";
 
 const callResults = [
@@ -222,6 +223,19 @@ export default function LeadDetail() {
   const [pendingStatus, setPendingStatus] = useState<string | null>(null);
   const [statusError, setStatusError] = useState("");
   const role = currentUser?.role;
+  const router = useRouter();
+  const [deleting, setDeleting] = useState(false);
+  async function deleteLead() {
+    if (!window.confirm("Delete this lead permanently?\n\nIts calls, notes, follow-ups, WhatsApp messages and history are deleted too. This can't be undone.")) return;
+    setDeleting(true);
+    try {
+      await api(`/leads/${id}`, { method: "DELETE" });
+      router.push("/leads");
+    } catch (e: any) {
+      window.alert(e?.message || "Could not delete the lead");
+      setDeleting(false);
+    }
+  }
   const canManageTeam = role === "ADMIN" || role === "MANAGER" || role === "BUSINESS";
   const canWhatsApp = role === "BUSINESS" || role === "SALES";
   const [modal, setModal] = useState<"call" | "followup" | "assign" | null>(
@@ -775,6 +789,21 @@ export default function LeadDetail() {
           </section>
         </div>
         <aside className="space-y-5">
+          {role === "ADMIN" && (
+            <section className="flex items-center justify-between gap-3 rounded-2xl border border-rose-200 bg-white p-4 shadow-sm">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900">Delete lead</h2>
+                <p className="text-xs text-slate-500">Removes the lead and all its history permanently.</p>
+              </div>
+              <button
+                onClick={deleteLead}
+                disabled={deleting}
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-rose-600 px-3 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-60"
+              >
+                <Trash2 size={14} /> {deleting ? "Deleting…" : "Delete"}
+              </button>
+            </section>
+          )}
           {(role === "ADMIN" || role === "MANAGER") && (
           <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
             <div className="flex items-center justify-between">

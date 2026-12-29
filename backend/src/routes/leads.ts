@@ -11,6 +11,7 @@ import { auth, roles } from "../middleware/auth";
 import { logActivity } from "../utils/activity";
 import { Notification } from "../models/Notification";
 import { remapUnmappedLeads } from "../services/leadRemap.service";
+import { deleteLeads } from "../services/leadDelete.service";
 import { Note } from "../models/Note";
 import { SavedView } from "../models/SavedView";
 import { escapeRegex } from "../utils/regex";
@@ -1469,7 +1470,7 @@ r.patch("/:id", auth, validateBody(leadEditSchema), async (req, res) => {
 
 const bulkSchema = z.object({
   ids: z.array(objectId).min(1).max(200),
-  action: z.enum(["status", "assign", "tag"]),
+  action: z.enum(["status", "assign", "tag", "delete"]),
   status: z.string().optional(),
   lostReason: z.string().trim().max(300).optional(),
   userId: objectId.optional(),
@@ -1478,10 +1479,18 @@ const bulkSchema = z.object({
 
 /**
  * POST /api/leads/bulk
- * Bulk status change / assignment / tagging for up to 200 leads in the caller's scope.
+ * Bulk status change / assignment / tagging / deletion (admins only) for up to 200
+ * leads in the caller's scope.
  */
 r.post("/bulk", auth, validateBody(bulkSchema), async (req, res) => {
   const body = req.body as z.infer<typeof bulkSchema>;
+  if (body.action === "delete") {
+    if (req.user!.role !== "ADMIN") return res.status(403).json({ message: "Only admins can delete leads" });
+    const deleted = await deleteLeads(body.ids, req.user!.id);
+    if (!deleted) return res.status(404).json({ message: "No leads found to delete" });
+    req.app.get("io")?.emit("lead_updated", { reason: "DELETED", count: deleted });
+    return res.json({ deleted, updated: 0, skipped: body.ids.length - deleted });
+  }
   const scope: any = await visibleLeadFilter(req);
   const leads = await Lead.find({ ...scope, _id: { $in: body.ids } }).select("_id name businessProject assignedTo status lostReason");
   if (!leads.length) return res.status(404).json({ message: "No accessible leads selected" });
@@ -1552,6 +1561,20 @@ r.post("/bulk", auth, validateBody(bulkSchema), async (req, res) => {
 
   io?.to("role:ADMIN").emit("lead_updated", { reason: "BULK", count: updated });
   res.json({ updated, skipped: leads.length - updated });
+});
+
+/**
+ * DELETE /api/leads/:id
+ * Permanently delete one lead and its history. Admins only.
+ */
+r.delete("/:id", auth, roles("ADMIN"), async (req, res) => {
+  const id = String(req.params.id);
+  if (!objectId.safeParse(id).success) return res.status(400).json({ message: "Invalid lead id" });
+  const deleted = await deleteLeads([id], req.user!.id);
+  if (!deleted) return res.status(404).json({ message: "Lead not found" });
+  // Everyone's lists refresh; no lead details are sent.
+  req.app.get("io")?.emit("lead_updated", { reason: "DELETED", count: deleted });
+  res.json({ deleted });
 });
 
 const noteSchema = z.object({

@@ -32,6 +32,7 @@ import {
   CheckSquare,
   Flame,
   Copy,
+  Trash2,
 } from "lucide-react";
 
 const EXCLUDED_TABLE_KEYS = new Set([
@@ -253,7 +254,8 @@ export default function Leads() {
   async function runBulk(body: Record<string, unknown>) {
     const ids = [...selected];
     const r = await api("/leads/bulk", { method: "POST", body: JSON.stringify({ ids, ...body }) });
-    setBanner({ tone: "ok", text: `Updated ${r.updated} lead${r.updated === 1 ? "" : "s"}${r.skipped ? ` · ${r.skipped} skipped (not eligible)` : ""}.` });
+    const count = r.deleted ?? r.updated;
+    setBanner({ tone: "ok", text: `${r.deleted !== undefined ? "Deleted" : "Updated"} ${count} lead${count === 1 ? "" : "s"}${r.skipped ? ` · ${r.skipped} skipped (not eligible)` : ""}.` });
     setSelected(new Set());
     await load();
   }
@@ -576,6 +578,18 @@ export default function Leads() {
             <button onClick={() => setTagOpen(true)} className="inline-flex h-8 items-center gap-1 rounded-lg bg-white/15 px-2.5 hover:bg-white/25">
               <Tag size={13} /> Tag
             </button>
+            {role === "ADMIN" && (
+              <button
+                onClick={() => {
+                  const n = selected.size;
+                  if (!window.confirm(`Delete ${n} lead${n === 1 ? "" : "s"} permanently?\n\nTheir calls, notes, follow-ups, WhatsApp messages and history are deleted too. This can't be undone.`)) return;
+                  runBulk({ action: "delete" }).catch((e: any) => setBanner({ tone: "err", text: e?.message || "Could not delete leads" }));
+                }}
+                className="inline-flex h-8 items-center gap-1 rounded-lg bg-rose-500 px-2.5 font-semibold hover:bg-rose-400"
+              >
+                <Trash2 size={13} /> Delete
+              </button>
+            )}
             <button onClick={() => setSelected(new Set())} className="ml-auto inline-flex h-8 items-center gap-1 rounded-lg px-2 hover:bg-white/15">
               <X size={13} /> Clear
             </button>

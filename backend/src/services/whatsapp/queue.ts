@@ -6,6 +6,7 @@ import { logActivity } from "../../utils/activity";
 import { emitLeadEvent } from "../../sockets";
 import { logger } from "../../config/logger";
 import { withFooter } from "./template";
+import { dailyLimitFor } from "./limits";
 import { env } from "../../config/env";
 
 /**
@@ -140,7 +141,7 @@ export async function processWhatsAppQueue(io: any, lane: QueueLane = "manual") 
       const now = Date.now();
       if ((state.nextAllowedAt.get(businessId) || 0) > now) continue;
       if (now - (lastSentAt.get(businessId) || 0) < MIN_SPACING_MS) continue;
-      if ((await sentTodayCount(businessId)) >= env.WA_DAILY_LIMIT) continue;
+      if ((await sentTodayCount(businessId)) >= (await dailyLimitFor(businessId))) continue;
 
       const msg = await WhatsAppMessage.findOneAndUpdate(
         {

@@ -24,6 +24,8 @@ export interface IBusiness extends Document {
     dailyDigest: boolean;
     /** Lead assignment strategy. */
     assignmentStrategy: "LEAST_LOADED" | "ROUND_ROBIN";
+    /** Own daily WhatsApp message limit (set by an admin); unset = the platform default. */
+    whatsappDailyLimit?: number;
   };
   createdAt: Date;
   updatedAt: Date;
@@ -74,6 +76,7 @@ const schema = new Schema<IBusiness>(
       salesCanSendWhatsApp: { type: Boolean, default: true },
       dailyDigest: { type: Boolean, default: false },
       assignmentStrategy: { type: String, enum: ["LEAST_LOADED", "ROUND_ROBIN"], default: "LEAST_LOADED" },
+      whatsappDailyLimit: { type: Number, min: 1, max: 1000 },
     },
   },
   { timestamps: true },

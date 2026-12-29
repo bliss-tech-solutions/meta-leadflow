@@ -40,7 +40,8 @@ export function renderTemplate(body: string, ctx: TemplateContext): string {
   const values: Record<string, string> = {
     name: ctx.lead.name || "",
     first_name: firstName,
-    project: ctx.project?.name || "",
+    // No project mapped yet: the business name reads naturally in its place.
+    project: ctx.project?.name || ctx.business?.name || "",
     location: ctx.project?.location || "",
     price: priceSummary(ctx.project?.products),
     rera: ctx.project?.reraNumber || "",
@@ -50,6 +51,11 @@ export function renderTemplate(body: string, ctx: TemplateContext): string {
   };
   return String(body || "")
     .replace(/\{\{\s*([a-z_]+)\s*\}\}/gi, (_m, key: string) => values[key.toLowerCase()] ?? "")
+    // Tidy what empty values leave behind: "**", "in .", double spaces, blank lines.
+    .replace(/\*\s*\*|_\s*_/g, "")
+    .replace(/ in \./g, ".")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/[ \t]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 }
@@ -59,11 +65,14 @@ export function renderTemplate(body: string, ctx: TemplateContext): string {
  * server when the message is sent, so it cannot be removed or edited in a template.
  */
 export const WHATSAPP_FOOTER_URL = "https://www.blisssolution.in";
-export const WHATSAPP_FOOTER = `— Powered by *TBS* · ${WHATSAPP_FOOTER_URL}`;
+export const WHATSAPP_FOOTER = `— Powered by TBS · ${WHATSAPP_FOOTER_URL}`;
+/** The earlier footer (bold TBS): replaced, never doubled, on messages queued before the change. */
+const LEGACY_FOOTER = `— Powered by *TBS* · ${WHATSAPP_FOOTER_URL}`;
 
 /** Append the fixed TBS footer (idempotent). */
 export function withFooter(text: string | null | undefined): string {
-  const body = String(text || "").trim();
+  let body = String(text || "").trim();
+  if (body.endsWith(LEGACY_FOOTER)) body = body.slice(0, -LEGACY_FOOTER.length).trim();
   if (body.endsWith(WHATSAPP_FOOTER)) return body;
   return body ? `${body}\n\n${WHATSAPP_FOOTER}` : WHATSAPP_FOOTER;
 }

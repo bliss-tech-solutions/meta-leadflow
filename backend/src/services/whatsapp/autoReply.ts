@@ -13,12 +13,13 @@ import { env } from "../../config/env";
 /* Defaults                                                            */
 /* ------------------------------------------------------------------ */
 
+/** A short, warm acknowledgement. Nothing else: no menu, no attachments. */
 export const DEFAULT_WELCOME_BODY = `Hi {{first_name}} 👋
 
-Thank you for your interest in *{{project}}* by {{business}}! We've received your enquiry and our team will get in touch with you shortly.
+Thank you for your interest in *{{project}}*. We've received your enquiry, and our team will get in touch with you shortly.
 
-📍 {{location}}
-{{price}}`;
+Stay connected with us!
+*{{business}}*`;
 
 export const DEFAULT_QUICK_REPLIES: IQuickReplyOption[] = [
   {
@@ -64,16 +65,20 @@ export type AutoReplyConfig = {
   replyWindowHours: number;
 };
 
-/** Effective config for a business (stored values over defaults). */
+/**
+ * Effective config for a business. The instant reply is always on for every business and
+ * is a single thank-you message: no quick-reply menu and no brochure. Only the wording
+ * can be changed (by an admin); stored on/off, menu and brochure settings are ignored.
+ */
 export async function getAutoReplyConfig(businessId: string): Promise<AutoReplyConfig> {
-  const doc: any = await WhatsAppAutoReply.findOne({ business: businessId }).lean();
+  const doc: any = await WhatsAppAutoReply.findOne({ business: businessId }).select("welcomeBody").lean();
   return {
-    enabled: Boolean(doc?.enabled),
+    enabled: true,
     welcomeBody: doc?.welcomeBody?.trim() ? doc.welcomeBody : DEFAULT_WELCOME_BODY,
-    attachBrochure: doc?.attachBrochure ?? true,
-    quickRepliesEnabled: doc?.quickRepliesEnabled ?? true,
-    quickReplies: Array.isArray(doc?.quickReplies) && doc.quickReplies.length ? doc.quickReplies : DEFAULT_QUICK_REPLIES,
-    replyWindowHours: doc?.replyWindowHours || 72,
+    attachBrochure: false,
+    quickRepliesEnabled: false,
+    quickReplies: [],
+    replyWindowHours: 72,
   };
 }
 

@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { Activity, AlertTriangle, CheckCircle2, Inbox, PauseCircle, Unlink, Webhook, RefreshCw, Loader2, Users } from "lucide-react";
 import Topbar from "../../../components/Topbar";
 import WhatsAppIcon from "../../../components/WhatsAppIcon";
+import WhatsAppLimitsCard from "../../../components/WhatsAppLimitsCard";
 import { api } from "../../../lib/api";
 
 function Tile({ label, value, sub, Icon, tone = "text-slate-500 bg-slate-100", href }: any) {
@@ -145,6 +146,8 @@ export default function PlatformPage() {
               ))}
             </div>
           </section>
+
+          <WhatsAppLimitsCard />
 
           <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
             <div className="flex items-center gap-2">
