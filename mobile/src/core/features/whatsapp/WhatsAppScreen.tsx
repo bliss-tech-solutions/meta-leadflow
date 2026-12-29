@@ -157,13 +157,15 @@ export default function WhatsAppScreen({ businessId: propBusinessId }: { busines
   }, [status, templates, settings, outbox]);
 
   // Connect WhatsApp session -> generates live QR code
-  async function handleConnect() {
+  async function handleConnect(fresh = false) {
     setActionBusy(true);
     try {
-      const res = await post<any>("/whatsapp/connect");
+      // `fresh` always shows a new QR; otherwise the saved login is reused if it still works.
+      const res = await post<any>("/whatsapp/connect", fresh ? { fresh: true } : {});
       if (res?.qr) setLiveQr(res.qr);
       if (res?.status) qc.setQueryData(["wa-status", businessId], (old: any) => ({ ...(old || {}), ...res }));
-      toast.info("WhatsApp Started", "Scan the QR code with WhatsApp on your phone.");
+      if (res?.status === "CONNECTED") toast.success("WhatsApp is connected");
+      else toast.info("Scan the QR code", "Open WhatsApp on your phone → Linked devices → Link a device.");
     } catch (e: any) {
       toast.error("Could not start session", e?.message);
     } finally {
@@ -414,15 +416,22 @@ export default function WhatsAppScreen({ businessId: propBusinessId }: { busines
         <Card className="mt-1 items-center py-8">
           <Loader2 size={32} color={c.brand} className="animate-spin" />
           <Text className="mt-3 text-[16px] font-semibold text-slate-900 dark:text-white">Connecting to WhatsApp…</Text>
-          <Muted className="mt-1 text-xs">Preparing secure linked device session</Muted>
-          <Button
-            title="Cancel"
-            size="sm"
-            variant="ghost"
-            className="mt-4"
-            loading={actionBusy}
-            onPress={handleCancel}
-          />
+          <Muted className="mt-1 px-6 text-center text-xs">
+            {isOwner
+              ? "Reconnecting your linked phone. If this takes more than a minute, show a new QR code and scan it again."
+              : "The business WhatsApp is reconnecting."}
+          </Muted>
+          {st?.lastError ? (
+            <View className="mx-4 mt-3 rounded-lg bg-amber-50 px-3 py-2 dark:bg-amber-950/40">
+              <Text className="text-center text-xs text-amber-800 dark:text-amber-300">{st.lastError}</Text>
+            </View>
+          ) : null}
+          {isOwner ? (
+            <View className="mt-4 flex-row gap-2">
+              <Button title="Show a new QR code" size="sm" icon={<QrCode size={14} color="#fff" />} loading={actionBusy} onPress={() => handleConnect(true)} />
+              <Button title="Cancel" size="sm" variant="ghost" disabled={actionBusy} onPress={handleCancel} />
+            </View>
+          ) : null}
         </Card>
       ) : null}
 
@@ -455,7 +464,7 @@ export default function WhatsAppScreen({ businessId: propBusinessId }: { busines
                 className="mt-4"
                 icon={<QrCode size={16} color="#fff" />}
                 loading={actionBusy}
-                onPress={handleConnect}
+                onPress={() => handleConnect()}
               />
             ) : null}
           </View>

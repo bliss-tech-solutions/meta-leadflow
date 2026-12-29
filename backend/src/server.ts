@@ -279,7 +279,9 @@ function startJobs() {
   timers.push(every("webhook-retry", 5 * 60_000, () => retryFailedWebhookEvents(io)));
 
   // WhatsApp: restore linked devices, then drain the send queue.
-  void whatsappManager.restoreAll();
+  // Runs now and every minute: also picks up sessions no server holds any more
+  // (e.g. the previous deploy just stopped).
+  timers.push(every("whatsapp-restore", 60_000, () => whatsappManager.restoreAll()));
   timers.push(every("whatsapp-queue", 3_000, () => processWhatsAppQueue(io, "manual")));
   // Separate fast lane for the instant welcome + quick replies.
   timers.push(every("whatsapp-auto-queue", 1_000, () => processWhatsAppQueue(io, "auto")));

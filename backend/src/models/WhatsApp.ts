@@ -15,6 +15,9 @@ export interface IWhatsAppSession extends Document {
   lastConnectedAt?: Date;
   lastDisconnectedAt?: Date;
   lastError?: string;
+  /** The server instance running this session, and when it last confirmed it (lease). */
+  owner?: string;
+  ownerSeenAt?: Date;
 }
 
 const sessionSchema = new Schema<IWhatsAppSession>(
@@ -32,6 +35,8 @@ const sessionSchema = new Schema<IWhatsAppSession>(
     lastConnectedAt: Date,
     lastDisconnectedAt: Date,
     lastError: String,
+    owner: String,
+    ownerSeenAt: Date,
   },
   { timestamps: true },
 );

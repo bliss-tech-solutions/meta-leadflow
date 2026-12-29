@@ -40,7 +40,8 @@ async function sessionView(businessId: string) {
   // Never report a pairing state that has no live socket behind it: clients poll fast
   // while QR/CONNECTING, so a stale database status made them poll forever.
   let status: string = live?.status || session?.status || "DISCONNECTED";
-  if (!live) {
+  // Another running server holds the session: report what it saved, don't compete with it.
+  if (!live && !whatsappManager.ownedElsewhere(session as any)) {
     if (whatsappManager.isStarting(businessId)) status = "CONNECTING";
     else if (session?.status === "CONNECTED" || session?.status === "CONNECTING") {
       status = whatsappManager.resumeIfPaired(businessId, Boolean(session?.phone)) ? "CONNECTING" : "DISCONNECTED";
@@ -85,12 +86,14 @@ r.post("/connect", auth, roles("BUSINESS"), async (req, res) => {
   if (!businessId) return res.status(400).json({ message: "Your account is not linked to a business" });
   if (!env.WA_ENABLED) return res.status(503).json({ message: "WhatsApp integration is disabled on this server" });
   try {
-    await whatsappManager.start(businessId, { userId: req.user!.id });
+    // Reuses the saved login when it still works, otherwise shows a new QR; `fresh` always
+    // shows a new QR. A broken or stuck session can therefore never block linking.
+    await whatsappManager.connect(businessId, { userId: req.user!.id, fresh: req.body?.fresh === true });
     // Return the QR in this response instead of making the client poll for it.
     await whatsappManager.waitForPairingState(businessId);
     res.json(await sessionView(businessId));
   } catch (error: any) {
-    res.status(500).json({ message: error?.message || "Could not start WhatsApp session" });
+    res.status(error?.statusCode || 500).json({ message: error?.message || "Could not start WhatsApp session" });
   }
 });
 

@@ -23,6 +23,9 @@ const lanes: Record<QueueLane, { running: boolean; nextAllowedAt: Map<string, nu
 const lastSentAt = new Map<string, number>();
 const MIN_SPACING_MS = 1_000;
 
+/** Last time the auto lane checked for messages waiting on a disconnected business. */
+let lastWakeCheck = 0;
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const randomGap = () => env.WA_MIN_GAP_MS + Math.floor(Math.random() * Math.max(0, env.WA_MAX_GAP_MS - env.WA_MIN_GAP_MS));
 const autoGap = () => 1_200 + Math.floor(Math.random() * 1_300);
@@ -122,6 +125,16 @@ export async function processWhatsAppQueue(io: any, lane: QueueLane = "manual") 
       { $set: { status: "FAILED", error: `Expired: WhatsApp was not connected within ${lane === "auto" ? 6 : 24} hours` } },
     );
     if (expired.modifiedCount) logger.warn("[whatsapp] expired queued messages", { lane, count: expired.modifiedCount });
+
+    // Messages waiting for a business that isn't connected here: reconnect it now (every 5s
+    // at most) instead of waiting for the restore check, so instant replies go out quickly.
+    if (lane === "auto" && Date.now() - lastWakeCheck > 5_000) {
+      lastWakeCheck = Date.now();
+      const waiting = await WhatsAppMessage.distinct("business", { status: "QUEUED" });
+      for (const id of waiting) {
+        if (!whatsappManager.isConnected(String(id))) void whatsappManager.ensureConnected(String(id)).catch(() => {});
+      }
+    }
 
     for (const businessId of whatsappManager.connectedBusinessIds()) {
       const now = Date.now();

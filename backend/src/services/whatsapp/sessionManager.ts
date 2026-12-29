@@ -1,3 +1,5 @@
+import os from "node:os";
+import crypto from "node:crypto";
 import QRCode from "qrcode";
 import pino from "pino";
 import { Types } from "mongoose";
@@ -18,15 +20,40 @@ type LiveSession = {
   qr?: string; // data URL
   qrCount: number;
   stopping: boolean;
+  /** When this socket was opened, to spot one that never finishes connecting. */
+  createdAt: number;
   clearAuth: () => Promise<unknown>;
 };
+
+/** This server process. A WhatsApp login can only be used by one connection at a time. */
+const INSTANCE = `${os.hostname()}:${process.pid}:${crypto.randomBytes(3).toString("hex")}`;
+/** A server that hasn't confirmed its session for this long has stopped; another may take over. */
+const LEASE_MS = 60_000;
+/** Closing this many times in FLAP_WINDOW_MS means the session is unstable: retry slowly instead. */
+const FLAP_LIMIT = 6;
+const FLAP_WINDOW_MS = 10 * 60_000;
+/** Retry interval for an unstable session. A saved login is never given up while it is valid. */
+const SLOW_RETRY_MS = 5 * 60_000;
+/** A socket still not connected after this long is stuck: close it so it reconnects. */
+const STUCK_CONNECTING_MS = 90_000;
+/** How long Connect waits for a saved login to come back before showing a new QR. */
+const RESUME_WAIT_MS = 15_000;
+/** WhatsApp: another connection logged in with the same credentials. */
+const CONNECTION_REPLACED = 440;
+
+export const OWNED_ELSEWHERE = "OWNED_ELSEWHERE";
+const ownedElsewhereError = () =>
+  Object.assign(new Error("WhatsApp is running on another server right now. Please try again in a minute."), {
+    code: OWNED_ELSEWHERE,
+    statusCode: 409,
+  });
 
 /**
  * Manages one Baileys socket per business.
  *
- * NOTE: run the API as a single instance while WhatsApp is enabled — a linked
- * device can only hold one live connection, so two API replicas would fight
- * over the same session.
+ * A linked device holds one live connection, so each session is leased to one server
+ * process in the database. Another process (a second replica, the next deploy, or a
+ * developer's computer using the same database) leaves it alone until the lease lapses.
  */
 class WhatsAppSessionManager {
   private sessions = new Map<string, LiveSession>();
@@ -36,6 +63,12 @@ class WhatsAppSessionManager {
   private reconnecting = new Set<string>();
   /** Last time a status check tried to resume a paired session, per business (cooldown). */
   private resumeAttempts = new Map<string, number>();
+  private reconnectTimers = new Map<string, NodeJS.Timeout>();
+  /** Recent unexpected closes per business, to stop endless reconnecting. */
+  private closes = new Map<string, number[]>();
+  private heartbeat: NodeJS.Timeout | null = null;
+  /** Businesses whose owners were already told the connection is unstable (until it recovers). */
+  private alerted = new Set<string>();
   /** WhatsApp Web version, cached so Connect doesn't wait on GitHub every click. */
   private cachedVersion: { version?: [number, number, number]; at: number } | null = null;
   private baileys: Promise<BaileysModule> | null = null;
@@ -44,6 +77,72 @@ class WhatsAppSessionManager {
 
   setIO(io: any) {
     this.io = io;
+  }
+
+  /* ------------------------------ lease ------------------------------ */
+
+  private ownedIds() {
+    return [...new Set([...this.sessions.keys(), ...this.starting.keys(), ...this.reconnecting])];
+  }
+
+  /** Take (or keep) the lease on a business's session. False when another live server holds it. */
+  private async claim(businessId: string) {
+    const now = new Date();
+    try {
+      const doc = await WhatsAppSession.findOneAndUpdate(
+        {
+          business: businessId,
+          $or: [{ owner: null }, { owner: INSTANCE }, { ownerSeenAt: { $lt: new Date(now.getTime() - LEASE_MS) } }],
+        },
+        { $set: { owner: INSTANCE, ownerSeenAt: now } },
+        { upsert: true, new: true },
+      );
+      if (doc && !this.heartbeat) {
+        this.heartbeat = setInterval(() => void this.renewLeases(), LEASE_MS / 3);
+        this.heartbeat.unref?.();
+      }
+      return Boolean(doc);
+    } catch (error: any) {
+      // The upsert hit an existing session leased to someone else.
+      if (error?.code === 11000) return false;
+      throw error;
+    }
+  }
+
+  private async renewLeases() {
+    const ids = this.ownedIds();
+    if (!ids.length) return;
+    await WhatsAppSession.updateMany({ business: { $in: ids }, owner: INSTANCE }, { $set: { ownerSeenAt: new Date() } }).catch(() => {});
+  }
+
+  private async release(businessId: string) {
+    await WhatsAppSession.updateOne({ business: businessId, owner: INSTANCE }, { $unset: { owner: 1, ownerSeenAt: 1 } }).catch(() => {});
+  }
+
+  /** Another running server holds this session (its lease is fresh). */
+  ownedElsewhere(session?: { owner?: string | null; ownerSeenAt?: Date | null } | null) {
+    return Boolean(
+      session?.owner && session.owner !== INSTANCE && session.ownerSeenAt && Date.now() - new Date(session.ownerSeenAt).getTime() < LEASE_MS,
+    );
+  }
+
+  /** Stop everything this server is doing for a business: socket, pending reconnect, opening. */
+  private async stopLocal(businessId: string) {
+    const timer = this.reconnectTimers.get(businessId);
+    if (timer) clearTimeout(timer);
+    this.reconnectTimers.delete(businessId);
+    this.reconnecting.delete(businessId);
+    await this.starting.get(businessId)?.catch(() => {});
+    const live = this.sessions.get(businessId);
+    if (live) {
+      live.stopping = true;
+      try {
+        live.sock.end(undefined);
+      } catch {}
+      this.sessions.delete(businessId);
+    }
+    this.reconnectAttempts.delete(businessId);
+    this.closes.delete(businessId);
   }
 
   private load() {
@@ -97,8 +196,10 @@ class WhatsAppSessionManager {
     if (Date.now() - last < 60_000) return false;
     this.resumeAttempts.set(businessId, Date.now());
     this.start(businessId).catch(async (error) => {
+      if (error?.code === OWNED_ELSEWHERE) return;
+      // Keep the saved login: the restore check tries again every minute.
       logger.error("[whatsapp] resume failed", { businessId, error: error?.message });
-      await this.setStatus(businessId, "DISCONNECTED", { lastError: "Could not restore the WhatsApp session. Click Connect to try again." }).catch(() => {});
+      await this.setStatus(businessId, "CONNECTING", { lastError: "Reconnecting WhatsApp… LeadFlow retries automatically." }).catch(() => {});
     });
     return true;
   }
@@ -145,7 +246,16 @@ class WhatsAppSessionManager {
     const inflight = this.starting.get(businessId);
     if (inflight) return inflight;
 
-    const p = this.open(businessId, opts).finally(() => this.starting.delete(businessId));
+    const p = (async () => {
+      if (!(await this.claim(businessId))) throw ownedElsewhereError();
+      try {
+        await this.open(businessId, opts);
+      } catch (error) {
+        this.sessions.delete(businessId);
+        await this.release(businessId);
+        throw error;
+      }
+    })().finally(() => this.starting.delete(businessId));
     this.starting.set(businessId, p);
     return p;
   }
@@ -170,7 +280,7 @@ class WhatsAppSessionManager {
       generateHighQualityLinkPreview: false,
     });
 
-    const live: LiveSession = { sock, status: "CONNECTING", qrCount: 0, stopping: false, clearAuth: clear };
+    const live: LiveSession = { sock, status: "CONNECTING", qrCount: 0, stopping: false, clearAuth: clear, createdAt: Date.now() };
     this.sessions.set(businessId, live);
     await this.setStatus(businessId, "CONNECTING", opts.userId ? { connectedBy: opts.userId } : {});
 
@@ -204,6 +314,7 @@ class WhatsAppSessionManager {
 
       if (connection === "open") {
         this.reconnectAttempts.delete(businessId);
+        this.alerted.delete(businessId);
         const me = sock.user;
         const phone = me?.id ? jidNormalizedUser(me.id).split("@")[0] : undefined;
         live.qr = undefined;
@@ -218,21 +329,20 @@ class WhatsAppSessionManager {
 
       if (connection === "close") {
         const code = (lastDisconnect?.error as any)?.output?.statusCode;
-        this.sessions.delete(businessId);
+        if (this.sessions.get(businessId) === live) this.sessions.delete(businessId);
+        // Stopped on purpose (cancel, new QR, logout, QR timeout): the caller handles the rest.
+        // Checked first so an old socket can never wipe the credentials of a new pairing.
+        if (live.stopping) return;
 
         if (code === DisconnectReason.loggedOut || code === DisconnectReason.forbidden) {
           await clear();
+          await this.release(businessId);
           await this.setStatus(businessId, "LOGGED_OUT", {
             lastDisconnectedAt: new Date(),
             lastError: "WhatsApp was logged out from the phone. Scan the QR code again to reconnect.",
             phone: undefined,
           });
           await this.notifyOwners(businessId, "WhatsApp disconnected", "Your WhatsApp was logged out. Open Settings → WhatsApp and scan the QR code again.");
-          return;
-        }
-
-        if (live.stopping) {
-          // Manual stop or QR timeout: status already set by the caller.
           return;
         }
 
@@ -243,25 +353,62 @@ class WhatsAppSessionManager {
           return;
         }
 
+        // Never give up on a saved login that is still valid: retry quickly at first, then
+        // every 5 minutes if it keeps dropping, and tell the owner once.
         const attempt = (this.reconnectAttempts.get(businessId) || 0) + 1;
         this.reconnectAttempts.set(businessId, attempt);
-        if (attempt > 8) {
-          await this.setStatus(businessId, "DISCONNECTED", {
-            lastDisconnectedAt: new Date(),
-            lastError: "Unable to reconnect to WhatsApp. Please reconnect from settings.",
-          });
-          await this.notifyOwners(businessId, "WhatsApp connection lost", "We could not reconnect your WhatsApp. Please open Settings → WhatsApp and reconnect.");
-          return;
+        let flapping = false;
+        if (code !== DisconnectReason.restartRequired) {
+          const now = Date.now();
+          const recent = (this.closes.get(businessId) || []).filter((t) => now - t < FLAP_WINDOW_MS);
+          recent.push(now);
+          this.closes.set(businessId, recent);
+          flapping = recent.length >= FLAP_LIMIT;
         }
-        const delay = code === DisconnectReason.restartRequired ? 500 : Math.min(60_000, 2_000 * 2 ** (attempt - 1));
-        await this.setStatus(businessId, "CONNECTING");
-        this.reconnecting.add(businessId);
-        setTimeout(() => {
-          this.reconnecting.delete(businessId);
-          this.start(businessId).catch((error) =>
-            logger.error("[whatsapp] reconnect failed", { businessId, error: error?.message }),
+        const unstable = flapping || attempt > 8;
+        const replaced = code === CONNECTION_REPLACED;
+        const delay =
+          code === DisconnectReason.restartRequired
+            ? 500
+            : unstable
+              ? SLOW_RETRY_MS
+              : replaced
+                ? 30_000 // another connection took over: give it time to go away
+                : Math.min(60_000, 2_000 * 2 ** (attempt - 1));
+
+        await this.setStatus(
+          businessId,
+          "CONNECTING",
+          unstable
+            ? {
+                lastDisconnectedAt: new Date(),
+                lastError: replaced
+                  ? "This WhatsApp login is also being used by another server or computer. LeadFlow keeps retrying; if it doesn't recover, show a new QR code."
+                  : "WhatsApp keeps disconnecting. LeadFlow retries every 5 minutes; if it doesn't recover, show a new QR code and scan it again.",
+              }
+            : {},
+        );
+        if (unstable && !this.alerted.has(businessId)) {
+          this.alerted.add(businessId);
+          logger.warn("[whatsapp] unstable connection, retrying slowly", { businessId, code, attempt });
+          await this.notifyOwners(
+            businessId,
+            "WhatsApp keeps disconnecting",
+            "LeadFlow keeps reconnecting your WhatsApp automatically. If instant replies stop, open WhatsApp settings and scan a new QR code.",
           );
-        }, delay);
+        }
+        this.reconnecting.add(businessId);
+        this.reconnectTimers.set(
+          businessId,
+          setTimeout(() => {
+            this.reconnectTimers.delete(businessId);
+            this.reconnecting.delete(businessId);
+            this.start(businessId).catch((error) => {
+              if (error?.code === OWNED_ELSEWHERE) return;
+              logger.error("[whatsapp] reconnect failed", { businessId, error: error?.message });
+            });
+          }, delay),
+        );
       }
     });
 
@@ -317,6 +464,12 @@ class WhatsAppSessionManager {
 
   /** Disconnect and forget the linked device (logs out on the phone too). */
   async logout(businessId: string) {
+    // A pending reconnect would otherwise bring the old login back.
+    const timer = this.reconnectTimers.get(businessId);
+    if (timer) clearTimeout(timer);
+    this.reconnectTimers.delete(businessId);
+    this.reconnecting.delete(businessId);
+    await this.starting.get(businessId)?.catch(() => {});
     const live = this.sessions.get(businessId);
     if (live) {
       live.stopping = true;
@@ -334,34 +487,133 @@ class WhatsAppSessionManager {
       const { clear } = await useMongoAuthState(businessId, baileys);
       await clear();
     }
+    this.closes.delete(businessId);
+    this.reconnectAttempts.delete(businessId);
+    await this.release(businessId);
     await this.setStatus(businessId, "DISCONNECTED", { phone: undefined, lastDisconnectedAt: new Date(), lastError: undefined });
   }
 
-  /** Stop a pending QR login without touching stored credentials. */
+  /**
+   * Stop connecting (a QR on screen, or a stuck reconnect) without touching stored
+   * credentials. Always ends in DISCONNECTED, so the screens can never stay on "Connecting".
+   */
   async cancel(businessId: string) {
-    const live = this.sessions.get(businessId);
-    if (!live) return;
-    live.stopping = true;
-    try {
-      live.sock.end(undefined);
-    } catch {}
-    this.sessions.delete(businessId);
+    await this.stopLocal(businessId);
+    await this.release(businessId);
     await this.setStatus(businessId, "DISCONNECTED");
   }
 
-  /** On boot, reconnect every business that was connected before the restart. */
+  /**
+   * "Show QR code". Already connected: nothing to do. A saved login is reused first, so
+   * linking again never logs the phone out needlessly; only if it doesn't come back within
+   * 15 seconds (or `fresh` is asked for) does it start over with a new QR.
+   */
+  async connect(businessId: string, opts: { userId?: string; fresh?: boolean } = {}) {
+    if (this.isConnected(businessId)) return;
+    if (!opts.fresh && (await this.hasSavedLogin(businessId))) {
+      // Reconnect now instead of waiting for a pending retry.
+      const timer = this.reconnectTimers.get(businessId);
+      if (timer) clearTimeout(timer);
+      this.reconnectTimers.delete(businessId);
+      this.reconnecting.delete(businessId);
+      // A socket that is already trying gets a clean restart with the saved login.
+      const live = this.sessions.get(businessId);
+      if (live && live.status !== "CONNECTED") {
+        live.stopping = true;
+        try {
+          live.sock.end(undefined);
+        } catch {}
+        this.sessions.delete(businessId);
+      }
+      await this.start(businessId, opts);
+      if (await this.waitForOpen(businessId, RESUME_WAIT_MS)) return;
+    }
+    await this.startFresh(businessId, opts);
+  }
+
+  private async hasSavedLogin(businessId: string) {
+    const baileys = await this.load();
+    const { state } = await useMongoAuthState(businessId, baileys);
+    return Boolean((state.creds as any)?.me?.id);
+  }
+
+  /** True once connected; false on timeout or if WhatsApp asks for a QR (the saved login is gone). */
+  private async waitForOpen(businessId: string, timeoutMs: number) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      const live = this.sessions.get(businessId);
+      if (live?.status === "CONNECTED") return true;
+      if (live?.status === "QR") return false;
+      // Gone for good (e.g. logged out on the phone), not just between retries.
+      if (!live && !this.isStarting(businessId)) return false;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    return false;
+  }
+
+  /**
+   * Make sure a business that should be connected is (or is being) connected. Called when
+   * messages are waiting, so an instant reply never sits waiting for the next minute's check.
+   */
+  async ensureConnected(businessId: string) {
+    if (this.isConnected(businessId) || this.sessions.has(businessId) || this.isStarting(businessId)) return;
+    const session = await WhatsAppSession.findOne({ business: businessId, status: { $in: ["CONNECTED", "CONNECTING"] }, phone: { $exists: true } })
+      .select("owner ownerSeenAt")
+      .lean();
+    if (!session || this.ownedElsewhere(session as any)) return;
+    this.resumeIfPaired(businessId, true);
+  }
+
+  /**
+   * Link again from scratch: stop whatever is running, forget the old login and show a
+   * new QR. Used by "Show a new QR code" and when a saved login can't be reused.
+   */
+  async startFresh(businessId: string, opts: { userId?: string } = {}) {
+    if (!env.WA_ENABLED) throw new Error("WhatsApp integration is disabled on this server");
+    if (!(await this.claim(businessId))) throw ownedElsewhereError();
+    await this.stopLocal(businessId);
+    const baileys = await this.load();
+    await (await useMongoAuthState(businessId, baileys)).clear();
+    await this.setStatus(businessId, "DISCONNECTED", { phone: undefined, displayName: undefined, lastError: undefined });
+    await this.start(businessId, opts);
+  }
+
+  /**
+   * Reconnect every business that was connected: on boot, and again every minute for
+   * sessions no running server holds (e.g. the previous deploy just stopped).
+   */
   async restoreAll() {
     if (!env.WA_ENABLED) return;
-    const sessions = await WhatsAppSession.find({ status: { $in: ["CONNECTED", "CONNECTING"] } }).select("business").lean();
+    // A socket that never finished connecting is stuck: close it so the normal reconnect runs.
+    for (const [id, live] of this.sessions) {
+      if (live.status === "CONNECTING" && Date.now() - live.createdAt > STUCK_CONNECTING_MS) {
+        logger.warn("[whatsapp] connection stuck, restarting it", { businessId: id });
+        try {
+          live.sock.end(new Error("Connection stuck while connecting"));
+        } catch {}
+      }
+    }
+    const sessions = await WhatsAppSession.find({ status: { $in: ["CONNECTED", "CONNECTING"] }, phone: { $exists: true } })
+      .select("business owner ownerSeenAt")
+      .lean();
+    let restoring = 0;
     for (const s of sessions) {
       const id = String(s.business);
-      this.start(id).catch((error) => logger.error("[whatsapp] restore failed", { businessId: id, error: error?.message }));
+      if (this.sessions.has(id) || this.isStarting(id) || this.ownedElsewhere(s)) continue;
+      restoring++;
+      this.start(id).catch((error) => {
+        if (error?.code !== OWNED_ELSEWHERE) logger.error("[whatsapp] restore failed", { businessId: id, error: error?.message });
+      });
       await new Promise((r) => setTimeout(r, 1500));
     }
-    if (sessions.length) logger.info("[whatsapp] restoring sessions", { count: sessions.length });
+    if (restoring) logger.info("[whatsapp] restoring sessions", { count: restoring });
   }
 
   async shutdown() {
+    if (this.heartbeat) clearInterval(this.heartbeat);
+    const ids = this.ownedIds();
+    for (const timer of this.reconnectTimers.values()) clearTimeout(timer);
+    this.reconnectTimers.clear();
     for (const [, live] of this.sessions) {
       live.stopping = true;
       try {
@@ -369,6 +621,8 @@ class WhatsAppSessionManager {
       } catch {}
     }
     this.sessions.clear();
+    // Hand the sessions over right away instead of making the next server wait for the lease.
+    if (ids.length) await WhatsAppSession.updateMany({ business: { $in: ids }, owner: INSTANCE }, { $unset: { owner: 1, ownerSeenAt: 1 } }).catch(() => {});
   }
 
   /** Resolve a phone number to a WhatsApp JID, or null when the number is not on WhatsApp. */

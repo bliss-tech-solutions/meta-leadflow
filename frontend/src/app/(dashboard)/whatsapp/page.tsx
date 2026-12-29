@@ -157,12 +157,12 @@ export default function WhatsAppPage() {
     return () => window.clearInterval(t);
   }, [pairing, loadStatus]);
 
-  async function act(path: string, confirmText?: string) {
+  async function act(path: string, confirmText?: string, body?: unknown) {
     if (confirmText && !window.confirm(confirmText)) return;
     setBusy(true);
     setError("");
     try {
-      setSt(await api(path, { method: "POST" }));
+      setSt(await api(path, { method: "POST", ...(body !== undefined ? { body: JSON.stringify(body) } : {}) }));
     } catch (e: any) {
       setError(e?.message || "Action failed");
     } finally {
@@ -270,14 +270,24 @@ export default function WhatsAppPage() {
               <div>
                 <h3 className="font-semibold text-slate-900">{st.status === "CONNECTING" ? "Connecting to WhatsApp…" : "Connect your business WhatsApp"}</h3>
                 <p className="mx-auto mt-1 max-w-md text-xs text-slate-500">
-                  We'll show a QR code. Scan it from the phone that has your business number — just like WhatsApp Web. You stay signed in until you disconnect.
+                  {st.status === "CONNECTING"
+                    ? "Reconnecting your linked phone. If this takes more than a minute, show a new QR code and scan it again."
+                    : "We'll show a QR code. Scan it from the phone that has your business number — just like WhatsApp Web. You stay signed in until you disconnect."}
                 </p>
                 {st.lastError && <p className="mt-2 text-xs text-rose-600">{st.lastError}</p>}
               </div>
-              <button onClick={() => act("/whatsapp/connect")} disabled={busy || st.status === "CONNECTING" || !st.enabled} className={btn.whatsapp}>
-                {busy || st.status === "CONNECTING" ? <Loader2 size={15} className="animate-spin" /> : <QrCode size={15} />}
-                {st.status === "CONNECTING" ? "Starting…" : "Show QR code"}
-              </button>
+              <div className="flex flex-wrap justify-center gap-2">
+                {/* While reconnecting, the saved login is already being tried: the button asks for a new QR. */}
+                <button onClick={() => act("/whatsapp/connect", undefined, st.status === "CONNECTING" ? { fresh: true } : undefined)} disabled={busy || !st.enabled} className={btn.whatsapp}>
+                  {busy ? <Loader2 size={15} className="animate-spin" /> : <QrCode size={15} />}
+                  {busy ? "Starting…" : st.status === "CONNECTING" ? "Show a new QR code" : "Show QR code"}
+                </button>
+                {st.status === "CONNECTING" && (
+                  <button onClick={() => act("/whatsapp/cancel")} disabled={busy} className={btn.secondary}>
+                    Cancel
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
